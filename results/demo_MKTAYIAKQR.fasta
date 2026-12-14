@@ -123,7 +123,7 @@ ATGAAAACGGCGTATATTGCGAAACAGCGG
 >demo_MKTAYIAKQR_c083 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=62 usage_suitability=0.7662 cai=0.7496 rna_mfe=-3.6
 ATGAAAACCGCGTACATCGCCAAACAGCGA
 >demo_MKTAYIAKQR_c067 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=63 usage_suitability=0.7962 cai=0.7778 rna_mfe=-2.1
-ATGAAAACCGCCTACATCGCCAAGCAGCGT
+ATGAAGACCGCCTACATCGCCAAACAGCGT
 >demo_MKTAYIAKQR_c070 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=64 usage_suitability=0.7901 cai=0.7721 rna_mfe=-1.2
 ATGAAAACCGCGTATATTGCCAAACAACGG
 >demo_MKTAYIAKQR_c043 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=65 usage_suitability=0.8472 cai=0.8283 rna_mfe=-3.7
@@ -131,7 +131,7 @@ ATGAAAACCGCCTATATTGCGAAACAGCGG
 >demo_MKTAYIAKQR_c104 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=66 usage_suitability=0.7367 cai=0.7229 rna_mfe=-1.1
 ATGAAAACAGCGTATATTGCCAAACAGCGG
 >demo_MKTAYIAKQR_c064 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=67 usage_suitability=0.8016 cai=0.783 rna_mfe=-1.9
-ATGAAAACCGCCTACATCGCCAAGCAGCGC
+ATGAAGACCGCCTACATCGCCAAACAGCGC
 >demo_MKTAYIAKQR_c069 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=68 usage_suitability=0.7912 cai=0.773 rna_mfe=-5.6
 ATGAAAACCGCGTACATCGCGAAACAGCGA
 >demo_MKTAYIAKQR_c037 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=69 usage_suitability=0.8722 cai=0.8542 rna_mfe=-5
@@ -147,7 +147,7 @@ ATGAAAACCGCTTATATTGCAAAACAGCGC
 >demo_MKTAYIAKQR_c030 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=74 usage_suitability=0.9058 cai=0.8903 rna_mfe=-2.5
 ATGAAAACCGCATATATTGCAAAACAGCGC
 >demo_MKTAYIAKQR_c175 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=75 usage_suitability=0.5842 cai=0.599 rna_mfe=0
-ATGAAAACCGCCTACATCGCCAAGCAGAGA
+ATGAAGACCGCCTACATCGCCAAACAGAGA
 >demo_MKTAYIAKQR_c139 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=76 usage_suitability=0.6908 cai=0.6831 rna_mfe=0
 ATGAAAACCGCCTACATCGCCAAACAGAGA
 >demo_MKTAYIAKQR_c158 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=77 usage_suitability=0.6493 cai=0.649 rna_mfe=-1.5
@@ -165,7 +165,7 @@ ATGAAGACCGCGTACATTGCCAAACAGCGA
 >demo_MKTAYIAKQR_c110 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=83 usage_suitability=0.7309 cai=0.7177 rna_mfe=-1.4
 ATGAAAACGGCCTACATTGCAAAACAGCGG
 >demo_MKTAYIAKQR_c054 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=84 usage_suitability=0.8211 cai=0.8021 rna_mfe=-2.8
-ATGAAAACCGCGTACATCGCCAAGCAGCGT
+ATGAAGACCGCGTACATCGCCAAACAGCGT
 >demo_MKTAYIAKQR_c080 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=85 usage_suitability=0.7732 cai=0.7562 rna_mfe=-2.4
 ATGAAAACCGCCTATATCGCGAAACAACGG
 >demo_MKTAYIAKQR_c119 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=86 usage_suitability=0.7158 cai=0.7045 rna_mfe=0
@@ -181,19 +181,19 @@ ATGAAAACCGCGTACATTGCCAAACAGAGA
 >demo_MKTAYIAKQR_c081 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=91 usage_suitability=0.7732 cai=0.7561 rna_mfe=-5.6
 ATGAAAACCGCGTACATCGCGAAACAACGG
 >demo_MKTAYIAKQR_c051 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=92 usage_suitability=0.8265 cai=0.8075 rna_mfe=-2.8
-ATGAAAACCGCGTACATCGCCAAGCAGCGC
+ATGAAGACCGCGTACATCGCCAAACAGCGC
 >demo_MKTAYIAKQR_c113 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=93 usage_suitability=0.7261 cai=0.7135 rna_mfe=0
 ATGAAAACCGCCTATATTGCCAAACAACGA
 >demo_MKTAYIAKQR_c060 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=94 usage_suitability=0.8081 cai=0.7894 rna_mfe=-2.7
 ATGAAAACCGCGTATATTGCCAAACAGCGA
 >demo_MKTAYIAKQR_c045 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=95 usage_suitability=0.8461 cai=0.8272 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGCGT
+ATGAAGACCGCGTACATCGCGAAACAGCGT
 >demo_MKTAYIAKQR_c089 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=96 usage_suitability=0.7577 cai=0.7418 rna_mfe=-1.2
 ATGAAAACCGCGTATATTGCCAAACAGAGA
 >demo_MKTAYIAKQR_c047 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=97 usage_suitability=0.8331 cai=0.814 rna_mfe=-4
 ATGAAAACCGCGTATATTGCGAAACAGCGA
 >demo_MKTAYIAKQR_c041 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=98 usage_suitability=0.8515 cai=0.8327 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGCGC
+ATGAAGACCGCGTACATCGCGAAACAGCGC
 >demo_MKTAYIAKQR_c178 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=99 usage_suitability=0.5776 cai=0.5941 rna_mfe=-0.2
 ATGAAAACCGCCTACATCGCCAAGCAACGA
 >demo_MKTAYIAKQR_c177 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=100 usage_suitability=0.5802 cai=0.596 rna_mfe=-0.9
@@ -269,7 +269,7 @@ ATGAAAACGGCCTATATTGCAAAACAACGG
 >demo_MKTAYIAKQR_c100 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=135 usage_suitability=0.7408 cai=0.7265 rna_mfe=-2.4
 ATGAAAACCGCCTATATCGCGAAACAGAGA
 >demo_MKTAYIAKQR_c162 length_nt=30 gc=50.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=136 usage_suitability=0.6341 cai=0.637 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGAGA
+ATGAAGACCGCGTACATCGCGAAACAGAGA
 >demo_MKTAYIAKQR_c057 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=137 usage_suitability=0.8162 cai=0.7972 rna_mfe=-5.6
 ATGAAAACCGCGTATATCGCGAAACAGCGA
 >demo_MKTAYIAKQR_c082 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=138 usage_suitability=0.768 cai=0.7513 rna_mfe=-1.6
@@ -309,9 +309,9 @@ ATGAAAACCGCGTACATTGCGAAACAGAGA
 >demo_MKTAYIAKQR_c076 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=155 usage_suitability=0.7826 cai=0.765 rna_mfe=-4
 ATGAAAACCGCGTATATTGCGAAACAGAGA
 >demo_MKTAYIAKQR_c189 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=156 usage_suitability=0.5303 cai=0.5605 rna_mfe=0
-ATGAAAACCGCCTACATCGCCAAGCAGAGG
+ATGAAGACCGCCTACATCGCCAAACAGAGG
 >demo_MKTAYIAKQR_c159 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=157 usage_suitability=0.6416 cai=0.6429 rna_mfe=-2.4
-ATGAAGACCGCCTACATCGCGAAACAACGG
+ATGAAAACCGCCTACATCGCGAAGCAACGG
 >demo_MKTAYIAKQR_c186 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=158 usage_suitability=0.5427 cai=0.5691 rna_mfe=-1.8
 ATGAAGACGGCGTACATTGCAAAGCAGCGG
 >demo_MKTAYIAKQR_c188 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=159 usage_suitability=0.5333 cai=0.5626 rna_mfe=-0.4
@@ -319,7 +319,7 @@ ATGAAAACAGCCTATATAGCCAAACAGCGG
 >demo_MKTAYIAKQR_c182 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=160 usage_suitability=0.5583 cai=0.5802 rna_mfe=-0.7
 ATGAAAACAGCGTATATAGCCAAACAGCGG
 >demo_MKTAYIAKQR_c155 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=161 usage_suitability=0.6596 cai=0.6573 rna_mfe=-3.6
-ATGAAAACCGCGTACATCGCCAAGCAGCGA
+ATGAAGACCGCGTACATCGCCAAACAGCGA
 >demo_MKTAYIAKQR_c174 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=162 usage_suitability=0.5898 cai=0.6032 rna_mfe=-2.2
 ATGAAGACGGCGTACATTGCGAAGCAGCGG
 >demo_MKTAYIAKQR_c101 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=163 usage_suitability=0.7407 cai=0.7264 rna_mfe=-5.6
@@ -333,7 +333,7 @@ ATGAAGACCGCCTACATCGCCAAGCAGCGC
 >demo_MKTAYIAKQR_c107 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=167 usage_suitability=0.7338 cai=0.7203 rna_mfe=-2.4
 ATGAAAACGGCATATATTGCAAAACAGCGG
 >demo_MKTAYIAKQR_c150 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=168 usage_suitability=0.6737 cai=0.6689 rna_mfe=-3.7
-ATGAAAACCGCCTACATCGCCAAGCAGCGG
+ATGAAGACCGCCTACATCGCCAAACAGCGG
 >demo_MKTAYIAKQR_c105 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=169 usage_suitability=0.7365 cai=0.7227 rna_mfe=-2.8
 ATGAAAACTGCGTATATTGCAAAACAGCGG
 >demo_MKTAYIAKQR_c084 length_nt=30 gc=43.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=170 usage_suitability=0.7657 cai=0.7492 rna_mfe=-5.6
@@ -343,7 +343,7 @@ ATGAAAACCGCATATATTGCAAAACAGCGG
 >demo_MKTAYIAKQR_c196 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=172 usage_suitability=0.4776 cai=0.5252 rna_mfe=0
 ATGAAGACCGCCTACATCGCCAAGCAGAGA
 >demo_MKTAYIAKQR_c191 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=173 usage_suitability=0.518 cai=0.552 rna_mfe=-1.7
-ATGAAGACGGCGTACATAGCGAAACAGCGG
+ATGAAAACGGCGTACATAGCGAAGCAGCGG
 >demo_MKTAYIAKQR_c183 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=174 usage_suitability=0.5553 cai=0.578 rna_mfe=-2.4
 ATGAAAACCGCCTACATCGCGAAGCAGAGG
 >demo_MKTAYIAKQR_c193 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=175 usage_suitability=0.5101 cai=0.5467 rna_mfe=-0.2
@@ -355,7 +355,7 @@ ATGAAGACGGCCTACATCGCGAAGCAACGG
 >demo_MKTAYIAKQR_c124 length_nt=30 gc=46.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=178 usage_suitability=0.7118 cai=0.701 rna_mfe=-5.6
 ATGAAAACCGCGTATATCGCGAAACAGAGG
 >demo_MKTAYIAKQR_c164 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=179 usage_suitability=0.6296 cai=0.6334 rna_mfe=-3.3
-ATGAAGACGGCCTACATCGCCAAACAGCGG
+ATGAAAACGGCCTACATCGCCAAGCAGCGG
 >demo_MKTAYIAKQR_c192 length_nt=30 gc=40.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=180 usage_suitability=0.5112 cai=0.5474 rna_mfe=-0.4
 ATGAAAACAGCATATATAGCCAAACAGCGG
 >demo_MKTAYIAKQR_c136 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=181 usage_suitability=0.6987 cai=0.6898 rna_mfe=-4.2
@@ -375,13 +375,13 @@ ATGAAGACCGCCTACATTGCCAAGCAGCGA
 >demo_MKTAYIAKQR_c194 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=188 usage_suitability=0.5026 cai=0.5417 rna_mfe=-2.4
 ATGAAGACCGCCTACATCGCGAAGCAGAGA
 >demo_MKTAYIAKQR_c144 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=189 usage_suitability=0.6846 cai=0.6779 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGCGA
+ATGAAGACCGCGTACATCGCGAAACAGCGA
 >demo_MKTAYIAKQR_c187 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=190 usage_suitability=0.5351 cai=0.5638 rna_mfe=-2.4
 ATGAAGACCGCCTACATCGCGAAGCAACGG
 >demo_MKTAYIAKQR_c184 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=191 usage_suitability=0.553 cai=0.5764 rna_mfe=-3.6
 ATGAAGACCGCGTACATCGCCAAGCAGCGA
 >demo_MKTAYIAKQR_c115 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=192 usage_suitability=0.7237 cai=0.7113 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGCGG
+ATGAAGACCGCGTACATCGCGAAACAGCGG
 >demo_MKTAYIAKQR_c180 length_nt=30 gc=60.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=193 usage_suitability=0.5672 cai=0.5865 rna_mfe=-3.7
 ATGAAGACCGCCTACATCGCCAAGCAGCGG
 >demo_MKTAYIAKQR_c173 length_nt=30 gc=60.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=194 usage_suitability=0.5921 cai=0.6049 rna_mfe=-4.2
@@ -389,11 +389,11 @@ ATGAAGACCGCCTACATCGCGAAGCAGCGG
 >demo_MKTAYIAKQR_c199 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=195 usage_suitability=0.4237 cai=0.4915 rna_mfe=0
 ATGAAGACCGCCTACATCGCCAAGCAGAGG
 >demo_MKTAYIAKQR_c151 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=196 usage_suitability=0.6666 cai=0.663 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAACGG
+ATGAAGACCGCGTACATCGCGAAACAACGG
 >demo_MKTAYIAKQR_c190 length_nt=30 gc=60.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=197 usage_suitability=0.523 cai=0.5555 rna_mfe=-3.3
 ATGAAGACGGCCTACATCGCCAAGCAGCGG
 >demo_MKTAYIAKQR_c176 length_nt=30 gc=53.33 host="Escherichia coli K-12" valid=true pareto_front=false rank=198 usage_suitability=0.5802 cai=0.5961 rna_mfe=-5.6
-ATGAAAACCGCGTACATCGCGAAGCAGAGG
+ATGAAGACCGCGTACATCGCGAAACAGAGG
 >demo_MKTAYIAKQR_c166 length_nt=30 gc=60.00 host="Escherichia coli K-12" valid=true pareto_front=false rank=199 usage_suitability=0.6171 cai=0.6238 rna_mfe=-5.6
 ATGAAGACCGCGTACATCGCGAAGCAGCGG
 >demo_MKTAYIAKQR_c181 length_nt=30 gc=56.67 host="Escherichia coli K-12" valid=true pareto_front=false rank=200 usage_suitability=0.56 cai=0.5814 rna_mfe=-5.6

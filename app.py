@@ -372,6 +372,7 @@ def _render_optimize_page() -> None:
                 sort_by=sort_by,
                 record_id=records[0].id if records else "seq",
                 save_history=True,
+                results_dir=DEFAULT_RESULTS_DIR,
             )
             with st.spinner("Running DP optimization, constraint verification, ViennaRNA folding, and Pareto ranking..."):
                 res = run_pipeline(records[0].sequence, host=host, settings=settings)

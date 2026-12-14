@@ -92,9 +92,14 @@ class CandidateManager:
                 self.duplicates_removed += 1
                 existing.provenance["duplicates_merged"] = int(existing.provenance.get("duplicates_merged", 0)) + 1
                 continue
+            scores = {}
+            if record.five_prime_mfe is not None:
+                scores["dp_five_prime_mfe"] = record.five_prime_mfe
+                scores["five_prime_mfe"] = record.five_prime_mfe
             self._pool[dna] = Candidate(
                 id="", dna=dna, protein=self.protein, gc_count=record.gc,
                 gc_percent=gc_percent(dna), log_score=record.log_score, rare_codons=record.rare_codons,
+                scores=scores,
                 flags={"dp_record_id": record.candidate_id},
                 provenance={
                     "source": self.source,
@@ -108,12 +113,23 @@ class CandidateManager:
         return added
 
     @property
+    def _has_five_prime_mfe(self) -> bool:
+        return bool(self._pool) and all("dp_five_prime_mfe" in c.scores for c in self._pool.values())
+
+    @property
     def _senses(self) -> tuple[str, ...]:
-        return (MAX, MIN, MIN) if self.gc_target is not None else (MAX, MIN)
+        senses = [MAX, MIN]
+        if self._has_five_prime_mfe:
+            senses.append(MAX)
+        if self.gc_target is not None:
+            senses.append(MIN)
+        return tuple(senses)
 
     def _objectives(self, c: Candidate) -> tuple[float, ...]:
-        """(log score: max, rare codons: min[, GC distance from the target midpoint: min])."""
+        """(log score: max, rare codons: min[, dp_five_prime_mfe: max][, GC distance: min])."""
         obj = [c.log_score, float(c.rare_codons)]
+        if self._has_five_prime_mfe:
+            obj.append(c.scores["dp_five_prime_mfe"])
         if self.gc_target is not None:
             obj.append(abs(c.gc_percent - sum(self.gc_target) / 2))
         return tuple(obj)

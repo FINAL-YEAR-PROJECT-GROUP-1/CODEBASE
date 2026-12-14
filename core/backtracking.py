@@ -13,7 +13,8 @@ class ParetoRecord:
     """One DP path ending in a state. Records sharing a prefix share the predecessor objects."""
 
     __slots__ = (
-        "codon", "parent", "position", "gc", "log_score", "rare_codons", "candidate_id", "objectives",
+        "codon", "parent", "position", "gc", "log_score", "rare_codons", "five_prime_mfe",
+        "candidate_id", "objectives",
     )
 
     def __init__(
@@ -26,6 +27,7 @@ class ParetoRecord:
         rare_codons: int,
         candidate_id: int = -1,
         objectives: Optional[tuple[float, ...]] = None,
+        five_prime_mfe: Optional[float] = None,
     ):
         self.codon = codon  # the codon selected at this record's position ("" for the root)
         self.parent = parent  # predecessor pointer
@@ -33,6 +35,7 @@ class ParetoRecord:
         self.gc = gc  # GC nucleotides so far
         self.log_score = log_score  # sum of log codon frequencies
         self.rare_codons = rare_codons
+        self.five_prime_mfe = five_prime_mfe  # 5' mRNA folding MFE (kcal/mol) once opening window is placed
         self.candidate_id = candidate_id  # unique id within one DP run; -1 if unassigned
         # Maximisation-form vector used for Pareto dominance (rare codons negated by default).
         self.objectives = objectives if objectives is not None else (log_score, -float(rare_codons))

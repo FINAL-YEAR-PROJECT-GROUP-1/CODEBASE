@@ -39,7 +39,7 @@ from core.candidate_manager import Candidate, codon_distance
 from core.pareto_optimizer import dominates, non_dominated_sort
 from core.sequence_evaluator import HARD_CONSTRAINTS, EvaluationSettings, evaluate_candidates
 
-KNOWN_OBJECTIVES = ("usage_suitability", "gc_suitability", "rna_suitability", "ml_score", "cai")  # all maximised
+KNOWN_OBJECTIVES = ("usage_suitability", "gc_suitability", "rna_suitability", "five_prime_mfe", "ml_score", "cai")  # all maximised
 DEFAULT_OBJECTIVES = ("usage_suitability", "gc_suitability", "rna_suitability", "ml_score")
 SORT_MODES = ("pareto", "weighted")
 

@@ -23,10 +23,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from itertools import count
+import math
 from time import perf_counter
-from typing import NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional
 
-from .backtracking import ParetoRecord, root_record
+from .backtracking import ParetoRecord, reconstruct_dna, root_record
 from .codon_mapper import synonymous_codons
 from .codon_usage import CodonUsageTable
 from .gc_analyzer import GCConstraint, gc_count, suffix_gc_bounds, window_context, windows_ok_after_codon
@@ -34,11 +35,12 @@ from .motif_detector import MotifDetector
 from .pareto_optimizer import ArchiveMap
 from .validator import STOP, normalize_sequence
 
-OBJECTIVES = ("log_score", "rare_codons")
+DEFAULT_OBJECTIVES = ("log_score", "rare_codons")
+OBJECTIVES = ("log_score", "rare_codons", "five_prime_mfe")
 
 
 class StateKey(NamedTuple):
-    """Identity of a DP state, the PRD key (i, g, q, m). Immutable, hashable, equal iff all four fields are equal.
+    """Identity of a DP state, the PRD key (i, g, q, m[, five_prime_prefix]). Immutable, hashable.
 
     Two partial sequences may share a state, and so compete on objectives only, when every future
     transition behaves identically for both. That requires all of:
@@ -50,24 +52,28 @@ class StateKey(NamedTuple):
       The same next codon can complete a motif from one state and not from another;
     * context (q): the trailing nucleotides a sliding-window GC check will still look at. It is empty when
       no window constraint is configured, so it never splits states needlessly, and at most window-1 nt long,
-      so keys stay small.
-
-    Merging states that differ in any field would let a better-scoring prefix discard a prefix whose
-    future is different, losing sequences that are valid (or keeping ones that are not).
+      so keys stay small;
+    * five_prime_prefix: only non-empty when the 'five_prime_mfe' objective is active and position < k*
+      (the opening ~30 nt window is still incomplete). Keeping distinct prefixes separate before k*
+      guarantees partial sequences are never merged or discarded based on an incomplete 5' region. At k*,
+      the opening window is folded once via ViennaRNA and five_prime_prefix resets to '' for all remaining stages.
     """
 
     position: int
     gc: int
     context: str
     motif_state: int
+    five_prime_prefix: str = ""
 
     @classmethod
     def initial(cls, motif_state: int = 0) -> "StateKey":
-        return cls(0, 0, "", motif_state)
+        return cls(0, 0, "", motif_state, "")
 
-    def advance(self, codon_gc: int, context: str, motif_state: int) -> "StateKey":
+    def advance(
+        self, codon_gc: int, context: str, motif_state: int, five_prime_prefix: str = ""
+    ) -> "StateKey":
         """Key after placing one codon with `codon_gc` GC nucleotides."""
-        return StateKey(self.position + 1, self.gc + codon_gc, context, motif_state)
+        return StateKey(self.position + 1, self.gc + codon_gc, context, motif_state, five_prime_prefix)
 
 
 class CodonChoice(NamedTuple):
@@ -89,7 +95,10 @@ class DPSettings:
     archive_limit: Optional[int] = 50  # per state key; None keeps the exact front
     min_relative_adaptiveness: float = 0.0  # drop codons below this fraction of the best synonym
     rare_threshold: float = 0.2  # relative adaptiveness below this counts as "rare"
-    objectives: tuple[str, ...] = OBJECTIVES
+    objectives: tuple[str, ...] = DEFAULT_OBJECTIVES
+    five_prime_nt: int = 30  # opening mRNA nucleotides folded when 'five_prime_mfe' is active
+    # Cap on distinct 5' prefixes retained per stage < k* when archive_limit is set (None = unlimited).
+    five_prime_prefix_limit: Optional[int] = 2000
     # False keeps every constraint-satisfying sequence instead of only non-dominated ones. Exponential:
     # for verification on short proteins, not for real runs.
     prune_dominated: bool = True
@@ -103,6 +112,10 @@ class DPSettings:
             raise ValueError("window_size must be >= 3 nt")
         if not 0 <= self.min_relative_adaptiveness <= 1:
             raise ValueError("min_relative_adaptiveness must be in [0, 1]")
+        if self.five_prime_nt < 3:
+            raise ValueError("five_prime_nt must be >= 3 nt")
+        if self.five_prime_prefix_limit is not None and self.five_prime_prefix_limit < 1:
+            raise ValueError("five_prime_prefix_limit must be >= 1 or None")
 
     @property
     def window_bounds(self) -> tuple[float, float]:
@@ -171,11 +184,70 @@ def build_stages(
     return stages, search_space
 
 
+def _resolve_five_prime_scorer(
+    custom_fn: Optional[Callable[[str, int], Optional[float]]],
+) -> Callable[[str, int], Optional[float]]:
+    if custom_fn is not None:
+        return custom_fn
+    from services import rna_structure
+
+    status = rna_structure.get_status()
+    if not status.available:
+        raise RuntimeError(f"ViennaRNA is required for the 'five_prime_mfe' DP objective: {status.message}")
+    return rna_structure.five_prime_mfe
+
+
+def _cap_five_prime_layer(
+    layer: ArchiveMap[StateKey, ParetoRecord],
+    limit: int,
+    archive_limit: Optional[int],
+    prune_dominated: bool,
+    keep_equal: bool,
+) -> tuple[ArchiveMap[StateKey, ParetoRecord], bool]:
+    """Keep a diverse, high-scoring subset of 5' prefix states when prefix expansion exceeds `limit`."""
+    if len(layer) <= limit:
+        return layer, False
+    # Spread budget across GC counts so no feasible GC trajectory is starved, prioritising best log_score.
+    items = []
+    for key, arch in layer.items():
+        best_rec = max((rec for _, rec in arch.entries), key=lambda r: (r.log_score, -r.rare_codons))
+        items.append((key, arch, best_rec))
+    items.sort(key=lambda it: (-it[2].log_score, it[2].rare_codons, it[0].gc, it[0].five_prime_prefix))
+
+    by_gc: dict[int, list[tuple[StateKey, ParetoRecord, tuple[float, ...]]]] = {}
+    for key, arch, best_rec in items:
+        by_gc.setdefault(key.gc, []).append((key, best_rec, best_rec.objectives))
+
+    chosen_keys: set[StateKey] = set()
+    # Round-robin across GC buckets to preserve GC diversity while picking best scores first.
+    buckets = list(by_gc.values())
+    idx = 0
+    while len(chosen_keys) < limit:
+        progressed = False
+        for bucket in buckets:
+            if idx < len(bucket):
+                chosen_keys.add(bucket[idx][0])
+                progressed = True
+                if len(chosen_keys) >= limit:
+                    break
+        if not progressed:
+            break
+        idx += 1
+
+    capped: ArchiveMap[StateKey, ParetoRecord] = ArchiveMap(archive_limit, prune_dominated, keep_equal=keep_equal)
+    for key in chosen_keys:
+        arch, _ = capped.get_or_create(key)
+        for obj, rec in layer[key].entries:
+            arch.add(obj, rec)
+    return capped, True
+
+
 def optimize(
     protein: str,
     usage: CodonUsageTable,
     detector: Optional[MotifDetector] = None,
     settings: Optional[DPSettings] = None,
+    five_prime_mfe_fn: Optional[Callable[[str, int], Optional[float]]] = None,
 ) -> DPResult:
     """Run the DP. A trailing '*' in `protein` adds an explicit stop-codon stage."""
     t0 = perf_counter()
@@ -210,9 +282,20 @@ def optimize(
         win_constraint = GCConstraint(w_lo, w_hi, window)
 
     use_rare = "rare_codons" in settings.objectives
+    use_five_prime = "five_prime_mfe" in settings.objectives
+    k_star = min(n, math.ceil(settings.five_prime_nt / 3)) if use_five_prime else 0
+    mfe_scorer = _resolve_five_prime_scorer(five_prime_mfe_fn) if use_five_prime else None
+    effective_5p_limit = None if settings.archive_limit is None else settings.five_prime_prefix_limit
+    five_prime_truncated = False
 
-    def vector(log_score: float, rare: int) -> tuple[float, ...]:
-        return (log_score, -float(rare)) if use_rare else (log_score,)
+    def vector(log_score: float, rare: int, fp_mfe: Optional[float] = None) -> tuple[float, ...]:
+        vals = [log_score]
+        if use_rare:
+            vals.append(-float(rare))
+        if use_five_prime:
+            # Before k_star, distinct 5' prefixes never share a StateKey so 0.0 never causes pruning.
+            vals.append(0.0 if fp_mfe is None else float(fp_mfe))
+        return tuple(vals)
 
     def new_layer() -> ArchiveMap[StateKey, ParetoRecord]:
         return ArchiveMap(settings.archive_limit, settings.prune_dominated, keep_equal=settings.keep_equal_objectives)
@@ -228,7 +311,7 @@ def optimize(
     # 1. Initialise: the root state holds the root record.
     ids = count(1)  # candidate_id for every record created in this run (the root is 0)
     root = root_record()
-    root.objectives = vector(0.0, 0)
+    root.objectives = vector(0.0, 0, None)
     layer = new_layer()
     layer.add(StateKey.initial(detector.start_state), root.objectives, root)
 
@@ -236,9 +319,10 @@ def optimize(
     for i, stage in enumerate(stages):
         nxt = new_layer()
         remaining = n - i - 1
+        pos_after = i + 1
         stats.states_explored += len(layer)
         for key, archive in layer.items():
-            g, q, m = key.gc, key.context, key.motif_state
+            g, q, m, p = key.gc, key.context, key.motif_state, key.five_prime_prefix
             survived = False
             # 3. Generate codon transitions.
             for choice in stage:
@@ -259,8 +343,12 @@ def optimize(
                 else:
                     q2 = ""
                 survived = True
+                if use_five_prime and pos_after < k_star:
+                    p2 = p + choice.codon
+                else:
+                    p2 = ""
                 # 4. Reuse an existing state when the key matches.
-                key2 = key.advance(choice.gc, q2, m2)
+                key2 = key.advance(choice.gc, q2, m2, p2)
                 arch2, created = nxt.get_or_create(key2)
                 if created:
                     stats.states_created += 1
@@ -270,9 +358,24 @@ def optimize(
                 for _, parent in archive.entries:
                     log_score = parent.log_score + choice.log_freq  # cumulative codon-usage score
                     rare_total = parent.rare_codons + choice.is_rare
+                    if use_five_prime:
+                        if pos_after < k_star:
+                            fp_mfe = None
+                        elif pos_after == k_star:
+                            prefix_dna = (reconstruct_dna(parent, check=False) + choice.codon)[: settings.five_prime_nt]
+                            val = mfe_scorer(prefix_dna, settings.five_prime_nt)
+                            if val is None:
+                                raise RuntimeError("5' MFE scorer returned None while 'five_prime_mfe' is active")
+                            fp_mfe = float(val)
+                        else:
+                            fp_mfe = parent.five_prime_mfe
+                    else:
+                        fp_mfe = None
                     record = ParetoRecord(
-                        choice.codon, parent, i + 1, g2, log_score, rare_total,
-                        candidate_id=next(ids), objectives=vector(log_score, rare_total),
+                        choice.codon, parent, pos_after, g2, log_score, rare_total,
+                        candidate_id=next(ids),
+                        objectives=vector(log_score, rare_total, fp_mfe),
+                        five_prime_mfe=fp_mfe,
                     )
                     stats.records_created += 1
                     arch2.add(record.objectives, record)
@@ -286,6 +389,13 @@ def optimize(
             )
             stats.runtime_s = perf_counter() - t0
             return result
+        if use_five_prime and pos_after < k_star and effective_5p_limit is not None:
+            nxt, capped_here = _cap_five_prime_layer(
+                nxt, effective_5p_limit, settings.archive_limit, settings.prune_dominated,
+                settings.keep_equal_objectives,
+            )
+            if capped_here:
+                five_prime_truncated = True
         stats.dominated_discarded += nxt.dominated_discarded
         stats.archive_truncations += nxt.truncated_states
         stats.max_layer_states = max(stats.max_layer_states, len(nxt))
@@ -294,11 +404,16 @@ def optimize(
 
     # 6. Collect the final records; sequences are rebuilt later by backtracking.
     result.labels = [rec for rec in layer.records() if constraint.satisfied(rec.gc)]
-    result.approximate = stats.archive_truncations > 0
-    if result.approximate:
+    result.approximate = stats.archive_truncations > 0 or five_prime_truncated
+    if stats.archive_truncations > 0:
         result.messages.append(
             f"archive limit {settings.archive_limit} discarded non-dominated labels in "
             f"{stats.archive_truncations} state(s); results are approximate"
+        )
+    if five_prime_truncated:
+        result.messages.append(
+            f"5' prefix state cap ({effective_5p_limit}) limited exploration before position {k_star}; "
+            "results are approximate"
         )
     stats.runtime_s = perf_counter() - t0
     return result

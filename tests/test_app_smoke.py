@@ -13,9 +13,12 @@ def test_streamlit_app_boots_cleanly_on_dashboard():
 
 
 def test_streamlit_app_navigates_sections_and_runs_demo_optimization(tmp_path, monkeypatch):
-    import app as app_module
+    import services.history as history_service
+    import services.pipeline as pipeline_service
 
-    monkeypatch.setattr(app_module, "DEFAULT_RESULTS_DIR", tmp_path / "results")
+    tmp_results = tmp_path / "results"
+    monkeypatch.setattr(pipeline_service, "DEFAULT_RESULTS_DIR", tmp_results)
+    monkeypatch.setattr(history_service, "DEFAULT_RESULTS_DIR", tmp_results)
     at = AppTest.from_file(APP_PATH, default_timeout=30)
     at.run()
     assert not at.exception

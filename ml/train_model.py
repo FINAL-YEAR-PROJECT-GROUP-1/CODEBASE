@@ -283,6 +283,7 @@ class TrainingSettings:
     comparison_min_records: int = 50  # compare boosting models only with at least this many training rows
     cv_folds: int = 5
     use_rna: bool = False  # add ViennaRNA features (needs ViennaRNA at training AND inference)
+    rna_window: Optional[int] = None  # optional 5' window (nt) for RNA features during training & inference
     rare_threshold: float = 0.2
     dataset_version: Optional[str] = None
     rf_estimators: int = 300  # trees in the Random Forest
@@ -353,7 +354,9 @@ def train(settings: Optional[TrainingSettings] = None) -> TrainingOutcome:
         )
 
     groups_used = DEFAULT_GROUPS + (("rna",) if s.use_rna else ())
-    extractor = FeatureExtractor(tables, groups=groups_used, rare_threshold=s.rare_threshold)
+    extractor = FeatureExtractor(
+        tables, groups=groups_used, rare_threshold=s.rare_threshold, rna_window=s.rna_window
+    )
     X = extractor.extract_frame(cleaned)
     y = cleaned["target_value"].to_numpy(dtype=float)
     groups = cleaned["group_id"].to_numpy()
@@ -478,10 +481,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--models-dir", type=Path, default=None, help="output folder (default: models/)")
     p.add_argument("--target-semantics", choices=TARGET_SEMANTICS, default=None)
     p.add_argument("--use-rna", action="store_true", help="include ViennaRNA features")
+    p.add_argument("--rna-window", type=int, default=None, help="optional 5' window (nt) for RNA features")
     a = p.parse_args(argv)
     try:
         outcome = train(TrainingSettings(a.data, a.codon_usage, a.models_dir, target_semantics=a.target_semantics,
-                                         use_rna=a.use_rna))
+                                         use_rna=a.use_rna, rna_window=a.rna_window))
     except (TrainingDataError, FileNotFoundError, ValueError) as exc:
         print(f"Training failed: {exc}", file=sys.stderr)
         return 2

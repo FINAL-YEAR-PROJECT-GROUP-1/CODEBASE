@@ -52,6 +52,8 @@ class MLPrediction:
     model_version: str
     higher_is_better: bool = True
     warnings: tuple[str, ...] = ()
+    std: Optional[float] = None  # ensemble tree disagreement (e.g. RandomForest std across trees)
+    confidence: Optional[float] = None  # 1 / (1 + std) in (0, 1] when ensemble uncertainty is available
 
     @property
     def ranking_score(self) -> Optional[float]:
@@ -112,11 +114,35 @@ class MLScorer:
             m.target_semantics, tuple(sorted(m.trained_hosts)), m.biological_validation_complete, tuple(warnings),
         )
 
-    def _prediction(self, cid: str, host: str, score: Optional[float], supported: bool, in_domain: bool,
-                    usable: bool, warnings: list[str]) -> MLPrediction:
+    def _prediction(
+        self, cid: str, host: str, score: Optional[float], supported: bool, in_domain: bool,
+        usable: bool, warnings: list[str], std: Optional[float] = None, confidence: Optional[float] = None,
+    ) -> MLPrediction:
         m = self.metadata
-        return MLPrediction(cid, score, host, supported, in_domain, usable, m.target_semantics, m.model_version,
-                            m.higher_is_better, tuple(warnings))
+        return MLPrediction(
+            cid, score, host, supported, in_domain, usable, m.target_semantics, m.model_version,
+            m.higher_is_better, tuple(warnings), std, confidence,
+        )
+
+    def _ensemble_stds(self, frame: pd.DataFrame) -> Optional[list[float]]:
+        """Per-row standard deviation across trees when the underlying model exposes `estimators_`."""
+        import numpy as np
+
+        named = getattr(self.model, "named_steps", None)
+        if named and "model" in named:
+            est = named["model"]
+            X = named["impute"].transform(frame) if "impute" in named else frame.to_numpy()
+        else:
+            est = self.model
+            X = frame.to_numpy()
+        trees = getattr(est, "estimators_", None)
+        if not trees or not isinstance(trees, (list, tuple)):
+            return None
+        # RandomForestRegressor has 1D estimators_; GradientBoostingRegressor has 2D ndarray of estimators.
+        if not hasattr(trees[0], "predict"):
+            return None
+        preds = np.column_stack([t.predict(X) for t in trees])
+        return [float(s) for s in np.std(preds, axis=1)]
 
     def score_candidates(
         self, candidates: Iterable[Candidate], host: str, allow_out_of_domain: bool = False
@@ -147,11 +173,14 @@ class MLScorer:
         if rows:
             frame = align_frame(pd.DataFrame(rows, columns=list(self.extractor.feature_names)), self.extractor.schema)
             predictions = self.model.predict(frame)
-            for i, value in zip(row_index, predictions):
+            stds = self._ensemble_stds(frame)
+            for pos, (i, value) in enumerate(zip(row_index, predictions)):
                 c = cands[i]
                 domain = mv.check_domain(self.metadata, host, features_by_index[i])
                 warnings = list(domain.warnings)
                 score = float(value)
+                std = stds[pos] if stds is not None and math.isfinite(stds[pos]) else None
+                conf = (1.0 / (1.0 + std)) if std is not None else None
                 if not math.isfinite(score):
                     results[i] = self._prediction(c.id, host, None, domain.host_supported, False, False,
                                                   warnings + ["not scored: the model returned a non-finite value"])
@@ -159,7 +188,9 @@ class MLScorer:
                 usable = domain.host_supported and (domain.in_domain or allow_out_of_domain)
                 if domain.host_supported and not domain.in_domain and not allow_out_of_domain:
                     warnings.append("prediction not used for ranking: outside the training domain")
-                results[i] = self._prediction(c.id, host, score, domain.host_supported, domain.in_domain, usable, warnings)
+                results[i] = self._prediction(
+                    c.id, host, score, domain.host_supported, domain.in_domain, usable, warnings, std, conf
+                )
         return [results[i] for i in range(len(cands))]
 
     def annotate_candidates(
@@ -171,6 +202,9 @@ class MLScorer:
         for c, p in zip(cands, predictions):
             if p.score is not None:
                 c.scores["ml_score_raw"] = p.score
+            if p.std is not None:
+                c.scores["ml_std"] = p.std
+                c.scores["ml_confidence"] = p.confidence
             if p.usable:
                 c.scores["ml_score"] = p.ranking_score
             c.flags.update(ml_usable=p.usable, ml_supported_host=p.supported_host, ml_in_domain=p.in_domain,

@@ -42,11 +42,22 @@ def frame(*rows):
 # ---------------------------------------------------------------- no real data: report, do not invent
 
 def test_the_shipped_training_file_is_empty_so_nothing_is_trained(tmp_path):
+    if len((DATA / "ml_training_data.csv").read_text().strip().splitlines()) > 1:
+        pytest.skip("real training data has been added; this test only applies to the empty template")
     out = train(TrainingSettings(data_path=DATA / "ml_training_data.csv", models_dir=tmp_path))
     assert out.status == "no_data" and not out.trained and out.model_path is None
     assert "No labelled training data" in out.message and NO_VALIDATION in out.message
     assert out.biological_validation_complete is False
     assert list(tmp_path.iterdir()) == []  # no model, no metadata
+
+
+def test_header_only_training_file_trains_nothing(tmp_path):
+    header_only = tmp_path / "header_only.csv"
+    header_only.write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
+    out = train(TrainingSettings(data_path=header_only, models_dir=tmp_path / "m"))
+    assert out.status == "no_data" and not out.trained and out.model_path is None
+    assert "No labelled training data" in out.message and NO_VALIDATION in out.message
+    assert not (tmp_path / "m").exists()
 
 
 def test_default_settings_never_touch_the_models_folder_when_there_is_no_data():
@@ -317,7 +328,9 @@ def test_mixed_semantics_in_a_file_stop_training_until_one_is_chosen(tmp_path):
 # ---------------------------------------------------------------- command line
 
 def test_command_line_reports_missing_data_with_a_nonzero_exit(capsys, tmp_path):
-    code = tm.main(["--data", str(DATA / "ml_training_data.csv"), "--models-dir", str(tmp_path)])
+    empty_csv = tmp_path / "empty_data.csv"
+    empty_csv.write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
+    code = tm.main(["--data", str(empty_csv), "--models-dir", str(tmp_path)])
     assert code == 1 and "No labelled training data" in capsys.readouterr().out
     assert tm.main(["--data", str(tmp_path / "missing.csv")]) == 2
 

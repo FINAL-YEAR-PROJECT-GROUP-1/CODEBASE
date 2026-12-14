@@ -1,0 +1,654 @@
+{
+  "metadata_version": 1,
+  "model_version": "1.0",
+  "model_type": "RandomForestRegressor",
+  "model_file": "codon_ml_model.joblib",
+  "model_sha256": "643b941ca4099fa9aa129c81aa52d974dd8ebfb195e5433401b0d2846a0a7240",
+  "created_utc": "2026-12-14T16:10:08+00:00",
+  "dataset": {
+    "path": "/Users/souvik/Desktop/MY_CODES/Projects/FYP/MOCOUDPSGD/data/ml_training_data.csv",
+    "sha256": "f20bb58f3cc2862c464e40ea86b13867ed458d85958af2ee0f672f317a31af07",
+    "version": "sha256-f20bb58f3cc2",
+    "sources": [
+      "Boel et al. (2016) Nature 529:358-363 (E6348 NESG E. coli expression dataset)"
+    ],
+    "references": [
+      "doi:10.1038/nature16509"
+    ],
+    "n_records_raw": 6348,
+    "n_records_used": 6348,
+    "cleaning": {
+      "n_raw": 6348,
+      "n_kept": 6348,
+      "removed": {},
+      "notes": []
+    }
+  },
+  "target": {
+    "name": "target_value",
+    "semantics": "measured_expression",
+    "higher_is_better": true
+  },
+  "features": {
+    "names": [
+      "length_nt",
+      "length_codons",
+      "gc_percent",
+      "gc3_percent",
+      "mean_log_usage",
+      "usage_suitability",
+      "mean_relative_adaptiveness",
+      "min_relative_adaptiveness",
+      "rare_codon_fraction",
+      "cai",
+      "host_escherichia_coli_k_12",
+      "codon_freq_AAA",
+      "codon_freq_AAC",
+      "codon_freq_AAG",
+      "codon_freq_AAT",
+      "codon_freq_ACA",
+      "codon_freq_ACC",
+      "codon_freq_ACG",
+      "codon_freq_ACT",
+      "codon_freq_AGA",
+      "codon_freq_AGC",
+      "codon_freq_AGG",
+      "codon_freq_AGT",
+      "codon_freq_ATA",
+      "codon_freq_ATC",
+      "codon_freq_ATG",
+      "codon_freq_ATT",
+      "codon_freq_CAA",
+      "codon_freq_CAC",
+      "codon_freq_CAG",
+      "codon_freq_CAT",
+      "codon_freq_CCA",
+      "codon_freq_CCC",
+      "codon_freq_CCG",
+      "codon_freq_CCT",
+      "codon_freq_CGA",
+      "codon_freq_CGC",
+      "codon_freq_CGG",
+      "codon_freq_CGT",
+      "codon_freq_CTA",
+      "codon_freq_CTC",
+      "codon_freq_CTG",
+      "codon_freq_CTT",
+      "codon_freq_GAA",
+      "codon_freq_GAC",
+      "codon_freq_GAG",
+      "codon_freq_GAT",
+      "codon_freq_GCA",
+      "codon_freq_GCC",
+      "codon_freq_GCG",
+      "codon_freq_GCT",
+      "codon_freq_GGA",
+      "codon_freq_GGC",
+      "codon_freq_GGG",
+      "codon_freq_GGT",
+      "codon_freq_GTA",
+      "codon_freq_GTC",
+      "codon_freq_GTG",
+      "codon_freq_GTT",
+      "codon_freq_TAA",
+      "codon_freq_TAC",
+      "codon_freq_TAG",
+      "codon_freq_TAT",
+      "codon_freq_TCA",
+      "codon_freq_TCC",
+      "codon_freq_TCG",
+      "codon_freq_TCT",
+      "codon_freq_TGA",
+      "codon_freq_TGC",
+      "codon_freq_TGG",
+      "codon_freq_TGT",
+      "codon_freq_TTA",
+      "codon_freq_TTC",
+      "codon_freq_TTG",
+      "codon_freq_TTT",
+      "rna_mfe",
+      "rna_mfe_per_nt",
+      "rna_paired_fraction",
+      "rna_five_prime_paired_fraction",
+      "rna_pair_count",
+      "rna_max_stem_length"
+    ],
+    "schema": {
+      "version": 1,
+      "names": [
+        "length_nt",
+        "length_codons",
+        "gc_percent",
+        "gc3_percent",
+        "mean_log_usage",
+        "usage_suitability",
+        "mean_relative_adaptiveness",
+        "min_relative_adaptiveness",
+        "rare_codon_fraction",
+        "cai",
+        "host_escherichia_coli_k_12",
+        "codon_freq_AAA",
+        "codon_freq_AAC",
+        "codon_freq_AAG",
+        "codon_freq_AAT",
+        "codon_freq_ACA",
+        "codon_freq_ACC",
+        "codon_freq_ACG",
+        "codon_freq_ACT",
+        "codon_freq_AGA",
+        "codon_freq_AGC",
+        "codon_freq_AGG",
+        "codon_freq_AGT",
+        "codon_freq_ATA",
+        "codon_freq_ATC",
+        "codon_freq_ATG",
+        "codon_freq_ATT",
+        "codon_freq_CAA",
+        "codon_freq_CAC",
+        "codon_freq_CAG",
+        "codon_freq_CAT",
+        "codon_freq_CCA",
+        "codon_freq_CCC",
+        "codon_freq_CCG",
+        "codon_freq_CCT",
+        "codon_freq_CGA",
+        "codon_freq_CGC",
+        "codon_freq_CGG",
+        "codon_freq_CGT",
+        "codon_freq_CTA",
+        "codon_freq_CTC",
+        "codon_freq_CTG",
+        "codon_freq_CTT",
+        "codon_freq_GAA",
+        "codon_freq_GAC",
+        "codon_freq_GAG",
+        "codon_freq_GAT",
+        "codon_freq_GCA",
+        "codon_freq_GCC",
+        "codon_freq_GCG",
+        "codon_freq_GCT",
+        "codon_freq_GGA",
+        "codon_freq_GGC",
+        "codon_freq_GGG",
+        "codon_freq_GGT",
+        "codon_freq_GTA",
+        "codon_freq_GTC",
+        "codon_freq_GTG",
+        "codon_freq_GTT",
+        "codon_freq_TAA",
+        "codon_freq_TAC",
+        "codon_freq_TAG",
+        "codon_freq_TAT",
+        "codon_freq_TCA",
+        "codon_freq_TCC",
+        "codon_freq_TCG",
+        "codon_freq_TCT",
+        "codon_freq_TGA",
+        "codon_freq_TGC",
+        "codon_freq_TGG",
+        "codon_freq_TGT",
+        "codon_freq_TTA",
+        "codon_freq_TTC",
+        "codon_freq_TTG",
+        "codon_freq_TTT",
+        "rna_mfe",
+        "rna_mfe_per_nt",
+        "rna_paired_fraction",
+        "rna_five_prime_paired_fraction",
+        "rna_pair_count",
+        "rna_max_stem_length"
+      ],
+      "groups": [
+        "basic",
+        "gc",
+        "usage",
+        "host",
+        "codon_frequency",
+        "rna"
+      ],
+      "hosts": [
+        "Escherichia coli K-12"
+      ],
+      "table_id": 1,
+      "rare_threshold": 0.2,
+      "rna_window": 48,
+      "rna_five_prime_nt": 30,
+      "pair_reference": null
+    }
+  },
+  "host_applicability": {
+    "hosts": {
+      "Escherichia coli K-12": 5078
+    },
+    "genetic_code_table": 1,
+    "min_records_per_host": 10
+  },
+  "training_domain": {
+    "feature_ranges": {
+      "length_nt": [
+        171.0,
+        2820.0
+      ],
+      "length_codons": [
+        57.0,
+        940.0
+      ],
+      "gc_percent": [
+        24.916943521594686,
+        78.10650887573965
+      ],
+      "gc3_percent": [
+        12.037037037037036,
+        98.21428571428571
+      ],
+      "mean_log_usage": [
+        -1.6795482364408294,
+        -0.8637000868267275
+      ],
+      "usage_suitability": [
+        0.2000899495248513,
+        0.8496503656919105
+      ],
+      "mean_relative_adaptiveness": [
+        0.4978563755070913,
+        0.8662120158544102
+      ],
+      "min_relative_adaptiveness": [
+        0.04932735426008968,
+        0.20903954802259886
+      ],
+      "rare_codon_fraction": [
+        0.0,
+        0.23809523809523808
+      ],
+      "cai": [
+        0.3223351836434443,
+        0.8048383031145292
+      ],
+      "host_escherichia_coli_k_12": [
+        1.0,
+        1.0
+      ],
+      "codon_freq_AAA": [
+        0.0,
+        0.20512820512820512
+      ],
+      "codon_freq_AAC": [
+        0.0,
+        0.08791208791208792
+      ],
+      "codon_freq_AAG": [
+        0.0,
+        0.16216216216216217
+      ],
+      "codon_freq_AAT": [
+        0.0,
+        0.09929078014184398
+      ],
+      "codon_freq_ACA": [
+        0.0,
+        0.09420289855072464
+      ],
+      "codon_freq_ACC": [
+        0.0,
+        0.09411764705882353
+      ],
+      "codon_freq_ACG": [
+        0.0,
+        0.09
+      ],
+      "codon_freq_ACT": [
+        0.0,
+        0.08616780045351474
+      ],
+      "codon_freq_AGA": [
+        0.0,
+        0.08653846153846154
+      ],
+      "codon_freq_AGC": [
+        0.0,
+        0.08560311284046693
+      ],
+      "codon_freq_AGG": [
+        0.0,
+        0.10294117647058823
+      ],
+      "codon_freq_AGT": [
+        0.0,
+        0.0684931506849315
+      ],
+      "codon_freq_ATA": [
+        0.0,
+        0.12658227848101267
+      ],
+      "codon_freq_ATC": [
+        0.0,
+        0.08843537414965986
+      ],
+      "codon_freq_ATG": [
+        0.0028169014084507044,
+        0.08571428571428572
+      ],
+      "codon_freq_ATT": [
+        0.0,
+        0.11158798283261803
+      ],
+      "codon_freq_CAA": [
+        0.0,
+        0.11650485436893204
+      ],
+      "codon_freq_CAC": [
+        0.007444168734491315,
+        0.14084507042253522
+      ],
+      "codon_freq_CAG": [
+        0.0,
+        0.10989010989010989
+      ],
+      "codon_freq_CAT": [
+        0.0,
+        0.07142857142857142
+      ],
+      "codon_freq_CCA": [
+        0.0,
+        0.06666666666666667
+      ],
+      "codon_freq_CCC": [
+        0.0,
+        0.08823529411764706
+      ],
+      "codon_freq_CCG": [
+        0.0,
+        0.10666666666666667
+      ],
+      "codon_freq_CCT": [
+        0.0,
+        0.06086956521739131
+      ],
+      "codon_freq_CGA": [
+        0.0,
+        0.06493506493506493
+      ],
+      "codon_freq_CGC": [
+        0.0,
+        0.11377245508982035
+      ],
+      "codon_freq_CGG": [
+        0.0,
+        0.08823529411764706
+      ],
+      "codon_freq_CGT": [
+        0.0,
+        0.11688311688311688
+      ],
+      "codon_freq_CTA": [
+        0.0,
+        0.07547169811320754
+      ],
+      "codon_freq_CTC": [
+        0.0013351134846461949,
+        0.10880829015544041
+      ],
+      "codon_freq_CTG": [
+        0.0,
+        0.1795774647887324
+      ],
+      "codon_freq_CTT": [
+        0.0,
+        0.09420289855072464
+      ],
+      "codon_freq_GAA": [
+        0.0,
+        0.16447368421052633
+      ],
+      "codon_freq_GAC": [
+        0.0,
+        0.17391304347826086
+      ],
+      "codon_freq_GAG": [
+        0.0022675736961451248,
+        0.1590909090909091
+      ],
+      "codon_freq_GAT": [
+        0.0,
+        0.15028901734104047
+      ],
+      "codon_freq_GCA": [
+        0.0,
+        0.11711711711711711
+      ],
+      "codon_freq_GCC": [
+        0.0,
+        0.16614420062695925
+      ],
+      "codon_freq_GCG": [
+        0.0,
+        0.1388888888888889
+      ],
+      "codon_freq_GCT": [
+        0.0,
+        0.15315315315315314
+      ],
+      "codon_freq_GGA": [
+        0.0,
+        0.08536585365853659
+      ],
+      "codon_freq_GGC": [
+        0.0,
+        0.15151515151515152
+      ],
+      "codon_freq_GGG": [
+        0.0,
+        0.08163265306122448
+      ],
+      "codon_freq_GGT": [
+        0.0,
+        0.10126582278481013
+      ],
+      "codon_freq_GTA": [
+        0.0,
+        0.11688311688311688
+      ],
+      "codon_freq_GTC": [
+        0.0,
+        0.1069182389937107
+      ],
+      "codon_freq_GTG": [
+        0.0,
+        0.12264150943396226
+      ],
+      "codon_freq_GTT": [
+        0.0,
+        0.09302325581395349
+      ],
+      "codon_freq_TAA": [
+        0.0,
+        0.0
+      ],
+      "codon_freq_TAC": [
+        0.0,
+        0.09195402298850575
+      ],
+      "codon_freq_TAG": [
+        0.0,
+        0.0
+      ],
+      "codon_freq_TAT": [
+        0.0,
+        0.1079136690647482
+      ],
+      "codon_freq_TCA": [
+        0.0,
+        0.07453416149068323
+      ],
+      "codon_freq_TCC": [
+        0.0,
+        0.06172839506172839
+      ],
+      "codon_freq_TCG": [
+        0.0,
+        0.06201550387596899
+      ],
+      "codon_freq_TCT": [
+        0.0,
+        0.08928571428571429
+      ],
+      "codon_freq_TGA": [
+        0.0010638297872340426,
+        0.017543859649122806
+      ],
+      "codon_freq_TGC": [
+        0.0,
+        0.11724137931034483
+      ],
+      "codon_freq_TGG": [
+        0.0,
+        0.08080808080808081
+      ],
+      "codon_freq_TGT": [
+        0.0,
+        0.12903225806451613
+      ],
+      "codon_freq_TTA": [
+        0.0,
+        0.1388888888888889
+      ],
+      "codon_freq_TTC": [
+        0.0,
+        0.07563025210084033
+      ],
+      "codon_freq_TTG": [
+        0.0,
+        0.08695652173913043
+      ],
+      "codon_freq_TTT": [
+        0.0,
+        0.12
+      ],
+      "rna_mfe": [
+        -31.200000762939453,
+        0.0
+      ],
+      "rna_mfe_per_nt": [
+        -0.6500000158945719,
+        0.0
+      ],
+      "rna_paired_fraction": [
+        0.0,
+        0.7916666666666666
+      ],
+      "rna_five_prime_paired_fraction": [
+        0.0,
+        0.9
+      ],
+      "rna_pair_count": [
+        0.0,
+        19.0
+      ],
+      "rna_max_stem_length": [
+        0.0,
+        19.0
+      ]
+    }
+  },
+  "training": {
+    "date": "2026-12-14T16:10:08+00:00",
+    "random_state": 42,
+    "split": {
+      "method": "GroupShuffleSplit by group_id",
+      "test_size": 0.2,
+      "n_train": 5078,
+      "n_test": 1270,
+      "n_train_groups": 5078,
+      "n_test_groups": 1270
+    },
+    "selection": {
+      "method": "grouped cross-validation RMSE on the training split",
+      "cv_folds": 5
+    },
+    "imputation": "median of the training split, inside the saved pipeline",
+    "hyperparameters": {
+      "bootstrap": true,
+      "categorical_features": null,
+      "ccp_alpha": 0.0,
+      "criterion": "squared_error",
+      "max_depth": null,
+      "max_features": 1.0,
+      "max_leaf_nodes": null,
+      "max_samples": null,
+      "min_impurity_decrease": 0.0,
+      "min_samples_leaf": 1,
+      "min_samples_split": 2,
+      "min_weight_fraction_leaf": 0.0,
+      "monotonic_cst": null,
+      "n_estimators": 300,
+      "n_jobs": null,
+      "oob_score": false,
+      "random_state": 42,
+      "verbose": 0,
+      "warm_start": false
+    },
+    "cleaning_rules": [
+      "missing_value",
+      "invalid_target",
+      "invalid_semantics",
+      "genetic_code_mismatch",
+      "invalid_dna",
+      "invalid_protein",
+      "translation_mismatch",
+      "unsupported_host",
+      "other_semantics",
+      "duplicate_sequence_id",
+      "duplicate_record",
+      "conflicting_labels"
+    ]
+  },
+  "metrics": {
+    "selected_model": "RandomForestRegressor",
+    "selected": {
+      "mae": 1.6780971128608924,
+      "rmse": 1.9233559476829332,
+      "r2": 0.10957476712417336
+    },
+    "candidates": {
+      "RandomForestRegressor": {
+        "mae": 1.6780971128608924,
+        "rmse": 1.9233559476829332,
+        "r2": 0.10957476712417336,
+        "cv_rmse": 1.8928681724543719
+      },
+      "GradientBoostingRegressor": {
+        "mae": 1.6819615184072059,
+        "rmse": 1.9411209336275632,
+        "r2": 0.09305006229425472,
+        "cv_rmse": 1.899509252985461
+      },
+      "HistGradientBoostingRegressor": {
+        "mae": 1.6643719468982952,
+        "rmse": 1.9452510817706432,
+        "r2": 0.08918649813428692,
+        "cv_rmse": 1.9059835319738916
+      }
+    },
+    "baseline_mean_predictor": {
+      "mae": 1.807158562643238,
+      "rmse": 2.0393313497379584,
+      "r2": -0.0010452747357203584
+    }
+  },
+  "validation": {
+    "scheme": "grouped hold-out split of the supplied dataset",
+    "biological_validation_complete": false,
+    "notes": [
+      "Biological validation is incomplete: the metrics are a held-out estimate on the supplied dataset only and do not show that predictions hold for new constructs, hosts or experiments.",
+      "all training records are from one host (Escherichia coli K-12); the model does not support other hosts"
+    ]
+  },
+  "library_versions": {
+    "scikit-learn": "1.10.0",
+    "numpy": "2.5.5",
+    "pandas": "3.1.2",
+    "joblib": "1.6.0",
+    "python": "3.12.4"
+  }
+}

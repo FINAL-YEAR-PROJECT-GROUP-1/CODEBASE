@@ -264,3 +264,28 @@ def test_annotating_without_a_scorer_leaves_candidates_untouched():
 def test_annotating_with_a_scorer_returns_no_message(scorer):
     predictions, message = annotate_with_ml(scorer, [cand("c1")], HOST)
     assert message is None and len(predictions) == 1
+
+
+def test_random_forest_scorer_populates_tree_disagreement_confidence(tmp_path):
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import Pipeline
+
+    ex = make_extractor()
+    rows = make_rows(n_groups=15, per_group=3)
+    X = ex.extract_frame(rows)
+    y = rows["target_value"].astype(float).to_numpy()
+    pipe = Pipeline([("impute", SimpleImputer(strategy="median")), ("model", RandomForestRegressor(n_estimators=20, random_state=0))])
+    pipe.fit(X, y)
+
+    meta = mv.load_metadata(save_test_model(tmp_path / "base", extractor=ex, host_counts={HOST: len(rows)})[1])
+    meta.model_type = "RandomForestRegressor"
+    m_path, meta_path = mv.save_model(pipe, meta, tmp_path / "rf.joblib", tmp_path / "rf.json")
+    rf_scorer = MLScorer.load(ex, m_path, meta_path)
+
+    c = cand("rf1")
+    (pred,) = rf_scorer.annotate_candidates([c], HOST)
+    assert pred.std is not None and pred.std >= 0.0
+    assert pred.confidence is not None and 0.0 < pred.confidence <= 1.0
+    assert c.scores["ml_std"] == pytest.approx(pred.std)
+    assert c.scores["ml_confidence"] == pytest.approx(pred.confidence)

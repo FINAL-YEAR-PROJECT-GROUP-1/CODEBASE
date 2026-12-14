@@ -72,6 +72,18 @@ MOCOUDPSGD models codon design as a staged dynamic program over amino acid posit
 
 ## 4. Installation, Execution & Testing
 
+### Quick Launcher (`./run.sh`)
+Use the bundled launcher script from the repository root:
+```bash
+./run.sh setup      # Create/verify .venv and install dependencies
+./run.sh test       # Run the full pytest suite
+./run.sh demo       # Run end-to-end optimization on MKTAYIAKQR and export CSV/FASTA
+./run.sh benchmark  # Run Greedy vs Exhaustive vs DP benchmark and save results/benchmark_results.csv
+./run.sh            # Launch the Streamlit web UI
+```
+
+### Manual Commands
+
 ### Install Dependencies
 ```bash
 python3 -m venv .venv

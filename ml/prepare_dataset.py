@@ -41,19 +41,19 @@ def prepare_boel2016(
 
     raw = pd.read_excel(xlsx_path, sheet_name="E6348.csv")
     rows: list[dict[str, object]] = []
-    for rec in raw.itertuples(index=False):
-        dna = str(rec.seq).strip().upper()
+    for rec in raw.to_dict("records"):
+        dna = str(rec["seq"]).strip().upper()
         prot = translate(dna, 1, stop_policy="keep")
         vr = validate_protein(prot, 1, stop_policy="terminal")
         if not vr.ok:
             continue
         rows.append({
-            "sequence_id": str(rec.name).strip(),
+            "sequence_id": str(rec["name"]).strip(),
             "group_id": vr.protein,
             "host": "Escherichia coli K-12",
             "dna_sequence": dna,
             "protein_sequence": vr.protein_with_stop,
-            "target_value": float(rec.E),
+            "target_value": float(rec["E"]),
             "target_semantics": "measured_expression",
             "source": "Boel et al. (2016) Nature 529:358-363 (E6348 NESG E. coli expression dataset)",
             "reference": "doi:10.1038/nature16509",

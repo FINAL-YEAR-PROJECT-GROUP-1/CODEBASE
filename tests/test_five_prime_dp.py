@@ -24,7 +24,11 @@ def test_five_prime_dp_matches_exhaustive_search(usage, detector):
     res = optimize(protein, usage, detector, s)
     assert res.ok and not res.approximate
 
-    dp_vecs = {(round(l.log_score, 9), -l.rare_codons, round(l.five_prime_mfe, 6)) for l in res.labels}
+    dp_vecs = {
+        (round(l.log_score, 9), -l.rare_codons, round(l.five_prime_mfe, 6))
+        for l in res.labels
+        if l.five_prime_mfe is not None
+    }
     dp_front = set(pareto_front(sorted(dp_vecs), key=lambda v: v))
 
     rows = []
@@ -35,6 +39,7 @@ def test_five_prime_dp_matches_exhaustive_search(usage, detector):
         ls = sum(usage.log_frequency(c) for c in combo)
         rare = sum(usage.relative_adaptiveness(c) < 0.2 for c in combo)
         fp = five_prime_mfe(dna, 30)
+        assert fp is not None
         rows.append((round(ls, 9), -rare, round(fp, 6)))
     ref_front = set(pareto_front(sorted(rows), key=lambda v: v))
     assert dp_front == ref_front
@@ -51,9 +56,9 @@ def test_five_prime_objective_creates_genuine_tradeoff_front(usage, detector):
     front = pareto_front(res.labels, key=lambda r: r.objectives)
     assert len(front) >= 3
     log_scores = [r.log_score for r in front]
-    mfes = [r.five_prime_mfe for r in front]
+    mfes = [r.five_prime_mfe for r in front if r.five_prime_mfe is not None]
     assert max(log_scores) > min(log_scores)
-    assert max(mfes) > min(mfes)
+    assert len(mfes) == len(front) and max(mfes) > min(mfes)
     for r in front:
         dna = reconstruct_dna(r)
         assert verify_translation(dna, "MKTAYIAKQR")

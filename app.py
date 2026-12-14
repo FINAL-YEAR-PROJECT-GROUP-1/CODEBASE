@@ -436,7 +436,7 @@ def _render_results_page() -> None:
     st.subheader("Candidate Sequence & Constraint Inspector")
     chosen_id = st.selectbox("Select Candidate", [c.id for c in res.candidates])
     cand = next(c for c in res.candidates if c.id == chosen_id)
-    rna_seq = res.rna_sequences.get(cand.id, cand.flags.get("rna_sequence", ""))
+    rna_seq = str(res.rna_sequences.get(cand.id) or cand.flags.get("rna_sequence") or "")
 
     c1, c2 = st.columns(2)
     with c1:
@@ -469,7 +469,7 @@ def _render_comparison_page() -> None:
         return
 
     df = _candidates_to_dataframe(res.candidates, res.rna_sequences)
-    df["front_label"] = df["pareto_front"].map({True: "Pareto Front (Rank 0)", False: "Dominated"})
+    df["front_label"] = df["pareto_front"].map(lambda x: "Pareto Front (Rank 0)" if x else "Dominated")
 
     st.subheader("Interactive Pareto Front & Trade-Off Explorer")
     numeric_cols = [
@@ -477,7 +477,7 @@ def _render_comparison_page() -> None:
             "usage_suitability", "five_prime_mfe", "rna_mfe", "gc_suitability",
             "gc_percent", "cai", "five_prime_paired_fraction", "ml_score", "weighted_score",
         )
-        if c in df.columns and df[c].notna().any()
+        if c in df.columns and bool(df[c].notna().any())
     ]
     ax1, ax2 = st.columns(2)
     x_axis = ax1.selectbox("X Axis", numeric_cols, index=0)
@@ -511,7 +511,10 @@ def _render_comparison_page() -> None:
 
     with p2:
         top_df = df.head(min(12, len(df))).copy()
-        score_cols = [c for c in ("usage_suitability", "gc_suitability", "cai", "weighted_score") if c in top_df.columns and top_df[c].notna().any()]
+        score_cols = [
+            c for c in ("usage_suitability", "gc_suitability", "cai", "weighted_score")
+            if c in top_df.columns and bool(top_df[c].notna().any())
+        ]
         melted = top_df.melt(id_vars=["candidate_id"], value_vars=score_cols, var_name="metric", value_name="score")
         fig_bar = px.bar(
             melted,

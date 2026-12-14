@@ -159,7 +159,7 @@ def _score_dna(
 
 
 def _vec(ls: float, rare: int, fp: Optional[float], use_five_prime: bool) -> tuple[float, ...]:
-    return (ls, -float(rare), float(fp)) if use_five_prime else (ls, -float(rare))
+    return (ls, -float(rare), float(fp)) if (use_five_prime and fp is not None) else (ls, -float(rare))
 
 
 def _greedy_benchmark(
@@ -412,10 +412,12 @@ def build_benchmark_figures(report: BenchmarkReport) -> dict[str, Any]:
         barmode="group",
         title="Execution Time: Greedy vs Exhaustive vs Multi-Objective DP",
         labels={"protein": "Protein Sequence", "execution_time_s": "Execution Time (s)", "method": "Method"},
-        text_auto=".4f",
+        text_auto=True,
     )
+    fig_runtime.update_traces(texttemplate="%{y:.4f}", textposition="outside")
+    states_df = active[[m in ("exhaustive", "dp") for m in active["method"]]]
     fig_states = px.bar(
-        active[active["method"].isin(["exhaustive", "dp"])],
+        states_df,
         x="protein",
         y="states_explored",
         color="method",

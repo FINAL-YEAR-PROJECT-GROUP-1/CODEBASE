@@ -32,7 +32,8 @@ def test_history_persists_lists_loads_and_compares_runs(tmp_path):
             model_path=tmp_path / "no.joblib", metadata_path=tmp_path / "no.json",
         ),
     )
-    assert r1.history_path.is_file() and r2.history_path.is_file()
+    assert r1.history_path is not None and r1.history_path.is_file()
+    assert r2.history_path is not None and r2.history_path.is_file()
 
     listed = list_runs(results_dir)
     assert len(listed) == 2
@@ -64,9 +65,9 @@ def test_benchmark_greedy_exhaustive_dp_and_exports(tmp_path):
     df = report.to_dataframe()
     assert len(df) == 6
     dp_rows = df[df["method"] == "dp"]
-    assert (dp_rows["status"] == "ok").all()
-    assert (dp_rows["matches_exhaustive"] == True).all()  # noqa: E712
-    assert (dp_rows["peak_memory_kb"] > 0).all()
+    assert bool((dp_rows["status"] == "ok").all())
+    assert bool((dp_rows["matches_exhaustive"] == True).all())  # noqa: E712
+    assert bool((dp_rows["peak_memory_kb"] > 0).all())
 
     csv_path = export_benchmark_csv(report, tmp_path / "benchmark.csv")
     assert csv_path.is_file()

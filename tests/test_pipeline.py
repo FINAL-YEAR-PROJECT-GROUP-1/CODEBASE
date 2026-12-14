@@ -30,7 +30,7 @@ def test_pipeline_demo_protein_end_to_end_and_exports(tmp_path):
     assert len(res.candidates) > 0
     assert len(res.pareto_front) >= 2
     assert res.history_path is not None and res.history_path.is_file()
-    assert res.rna_status.available
+    assert res.rna_status is not None and res.rna_status.available
     assert res.ml_status is not None and not res.ml_status.available
 
     for c in res.candidates:

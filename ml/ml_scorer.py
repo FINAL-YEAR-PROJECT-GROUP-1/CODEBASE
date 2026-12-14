@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional, Union
+from typing import Any, Iterable, Optional, Union
 
 import pandas as pd
 
@@ -88,7 +88,7 @@ class MLScorer:
 
     def __init__(self, loaded: mv.LoadedModel, extractor: FeatureExtractor):
         mv.require_compatible(loaded.metadata, extractor, loaded.model)  # FeatureMismatchError if they disagree
-        self.model = loaded.model
+        self.model: Any = loaded.model
         self.metadata = loaded.metadata
         self.extractor = extractor
         self.load_warnings = tuple(loaded.warnings)
@@ -202,10 +202,10 @@ class MLScorer:
         for c, p in zip(cands, predictions):
             if p.score is not None:
                 c.scores["ml_score_raw"] = p.score
-            if p.std is not None:
+            if p.std is not None and p.confidence is not None:
                 c.scores["ml_std"] = p.std
                 c.scores["ml_confidence"] = p.confidence
-            if p.usable:
+            if p.usable and p.ranking_score is not None:
                 c.scores["ml_score"] = p.ranking_score
             c.flags.update(ml_usable=p.usable, ml_supported_host=p.supported_host, ml_in_domain=p.in_domain,
                            ml_warnings=list(p.warnings), ml_model_version=p.model_version,

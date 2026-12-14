@@ -406,7 +406,11 @@ def run_pipeline(
         translated = translate(c.dna, usage.table_id)
         if translated != target_protein:
             c.flags["valid"] = False
-            c.flags.setdefault("failed_constraints", []).append("translation")
+            failed_list = c.flags.get("failed_constraints")
+            if isinstance(failed_list, list):
+                failed_list.append("translation")
+            else:
+                c.flags["failed_constraints"] = ["translation"]
             rejected.append((c, [f"translation check failed: got {translated!r}, expected {target_protein!r}"]))
             continue
         rna_seq = dna_to_rna(c.dna)
@@ -417,7 +421,7 @@ def run_pipeline(
     result.rna_status = rna_structure.get_status() if not settings.rna_enabled else (
         RNAStatus(
             rna_stat.available,
-            valid[0].flags.get("rna_status", rna_stat.message) if valid else rna_stat.message,
+            str(valid[0].flags.get("rna_status", rna_stat.message)) if valid else rna_stat.message,
             rna_stat.version,
         )
     )

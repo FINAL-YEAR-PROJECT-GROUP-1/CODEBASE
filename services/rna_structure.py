@@ -60,7 +60,7 @@ class RNASettings:
         lo, hi = self.mfe_per_nt_min, self.mfe_per_nt_max
         if (lo is None) != (hi is None):
             raise ValueError("set both mfe_per_nt_min and mfe_per_nt_max, or neither")
-        if lo is not None and lo > hi:
+        if lo is not None and hi is not None and lo > hi:
             raise ValueError("mfe_per_nt_min must be <= mfe_per_nt_max")
         if self.softness <= 0:
             raise ValueError("softness must be > 0")
@@ -143,6 +143,8 @@ def _ensemble_metrics(rna: str, structure: str, mfe: float) -> dict[str, float]:
 
 @lru_cache(maxsize=65536)
 def _cached_fold(rna: str) -> tuple[str, float]:
+    if _RNA is None:
+        raise RuntimeError("ViennaRNA is unavailable")
     structure, mfe = _RNA.fold(rna)
     return structure, float(mfe)
 
@@ -193,7 +195,7 @@ def fold_dna(
 
 def rna_suitability(mfe_per_nt: float, settings: RNASettings) -> Optional[float]:
     """1.0 inside the configured MFE/nt interval, decaying outside; None if no interval is set."""
-    if settings.mfe_per_nt_min is None:
+    if settings.mfe_per_nt_min is None or settings.mfe_per_nt_max is None:
         return None
     dist = interval_distance(mfe_per_nt, settings.mfe_per_nt_min, settings.mfe_per_nt_max)
     return math.exp(-dist / settings.softness)
@@ -213,6 +215,8 @@ def annotate_candidates(candidates: Iterable[Candidate], settings: RNASettings) 
         except Exception as exc:  # one bad fold should not abort the whole run
             c.flags["rna_error"] = str(exc)
             errors += 1
+            continue
+        if res is None:
             continue
         c.scores.update(
             mfe=res.mfe, mfe_per_nt=res.mfe_per_nt, paired_fraction=res.paired_fraction,

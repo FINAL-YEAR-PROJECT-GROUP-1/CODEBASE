@@ -1,0 +1,10 @@
+protein,length_aa,search_space,method,status,execution_time_s,peak_memory_kb,states_explored,states_pruned,candidates_generated,pareto_front_size,max_log_score,min_rare_codons,max_five_prime_mfe,matches_exhaustive,approximate,note
+MKTAYI,6,192,greedy,infeasible,0.00020620800023607444,2.3408203125,6,0,0,0,,,,,True,greedy choice violated GC or motif hard constraint
+MKTAYI,6,192,exhaustive,ok,0.002072459000373783,11.7646484375,192,164,28,1,-3.8269331106172775,0.0,0.0,True,False,
+MKTAYI,6,192,dp,ok,0.0019779170006586355,27.2021484375,46,54,4,1,-3.826933110617278,0.0,0.0,True,False,
+MKTAYIAK,8,1536,greedy,infeasible,0.00020166699960100232,2.26953125,8,0,0,0,,,,,True,greedy choice violated GC or motif hard constraint
+MKTAYIAK,8,1536,exhaustive,ok,0.07431054200060316,347.3603515625,1536,848,688,5,-4.846346734707516,0.0,0.0,True,False,
+MKTAYIAK,8,1536,dp,ok,0.05163233399980527,404.2744140625,716,404,29,5,-4.846346734707517,0.0,0.0,True,False,
+MKTAYIAKQR,10,18432,greedy,ok,0.00015529200027231127,2.478515625,10,0,1,1,-5.9928779903266385,0.0,-4.0,False,True,
+MKTAYIAKQR,10,18432,exhaustive,ok,1.2294122920002337,5777.578125,18432,3112,15320,6,-5.9928779903266385,0.0,0.0,True,False,
+MKTAYIAKQR,10,18432,dp,ok,0.8161426670003493,3303.5263671875,5524,2416,214,6,-5.9928779903266385,0.0,0.0,True,False,

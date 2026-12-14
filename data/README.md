@@ -16,7 +16,9 @@ Codon usage per host organism.
 
 Rules: no duplicate `(host, codon)`. Warnings for codons missing from a host, and for an amino acid whose codons are all zero. Frequencies are normalised per amino acid on load, and zero frequencies are floored by a small epsilon in log-scores.
 
-**Bundled data.** The `Escherichia coli K-12` rows are the per-thousand frequencies from the Kazusa Codon Usage Database table for *E. coli* W3110 (a K-12 derivative; 4,332 CDS, 1,372,057 codons, species id 316407), copied programmatically from https://www.kazusa.or.jp/codon/ on 2026-11-26. Cite the database when you publish.
+**Bundled data.** The `Escherichia coli K-12` rows in `data/codon_usage.csv` are the per-thousand frequencies from the Kazusa Codon Usage Database table for *E. coli* W3110 (a K-12 derivative; 4,332 CDS, 1,372,057 codons, species id 316407), copied programmatically from https://www.kazusa.or.jp/codon/ on 2026-11-26. Cite the database when you publish.
+
+An additional host table `data/hosts/saccharomyces_cerevisiae.csv` contains the per-thousand frequencies from the Kazusa Codon Usage Database for *Saccharomyces cerevisiae* (14,411 CDS, 6,534,504 codons, species id 4932), copied programmatically from https://www.kazusa.or.jp/codon/ on 2026-12-14. Keeping extra hosts in `data/hosts/` preserves the single-host schema of `data/codon_usage.csv` while enabling multi-host optimization via `load_project_hosts`.
 
 ## `undesirable_motifs.csv`
 Sequences the optimizer must not produce.
@@ -42,7 +44,9 @@ Proteins to optimise (inputs, not training labels).
 | `description` | text | no | Free text |
 
 ## `ml_training_data.csv`
-Measured data for training the ML scorer. **Shipped header-only on purpose: no expression values are invented.**
+Measured data for training the ML scorer. **No expression values are invented.**
+
+Populated locally via `python -m ml.prepare_dataset` from the published experimental dataset of Boël et al. (2016), *"Codon influence on protein expression in E. coli correlates with mRNA levels"*, *Nature* 529(7586):358–363 (`doi:10.1038/nature16509`, Supplementary Data `41586_2016_BFnature16509_MOESM292_ESM.xlsx`, sheet `E6348.csv`, 6,348 *E. coli* expression constructs scored $E \in \{0,\dots,5\}$). Note: because the supplementary Excel file is copyright Springer Nature Limited, the 9.3 MB CSV and 45 MB `.joblib` model binary can be regenerated locally with `ml/prepare_dataset.py` and `ml/train_model.py`.
 
 | Column | Type | Required | Rule |
 |---|---|---|---|

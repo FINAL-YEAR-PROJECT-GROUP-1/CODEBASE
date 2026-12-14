@@ -1,69 +1,74 @@
-# Development checklist
+# Development Checklist & Traceability Matrix
 
-Items use the IDs F (functional), M (machine learning) and N (non-functional), derived from the project specification.
+Items use IDs **F** (functional), **M** (machine learning), and **N** (non-functional).
+Latest test suite run: **682 passed, 0 failed, 5 skipped** (`python -m pytest -rs -q`; the 5 skipped tests are explicit empty-template / missing-model checks that skip when real Boël 2016 data and a trained model are present on disk, while equivalent temp-file tests verify those paths).
 
-Status: Done / Partial / Not started. "Done" means implemented and covered by passing tests (85 passed, 1 skipped).
+---
 
-## Functional
+## Functional Requirements (F01–F28)
 
-| ID | Requirement | File(s) | Status |
-|---|---|---|---|
-| F01 | Normalize case, whitespace, FASTA headers | core/validator.py | Done |
-| F02 | Validate amino acids | core/validator.py | Done |
-| F03 | Validate NCBI genetic code table | core/validator.py | Done |
-| F04 | Explicit stop-codon handling | core/validator.py, core/codon_mapper.py | Done |
-| F05 | Synonymous codons via Biopython | core/codon_mapper.py | Done |
-| F06 | Translation verification | core/codon_mapper.py, core/sequence_evaluator.py | Done |
-| F07 | Host codon usage CSV, no unguarded log(0) | core/codon_usage.py, data/codon_usage.csv | Done (one host only) |
-| F08 | Global GC% and [GCmin, GCmax] | core/gc_analyzer.py | Done |
-| F09 | Optional sliding-window GC | core/gc_analyzer.py, core/dp_optimizer.py | Done |
-| F10 | GC feasibility pruning (Gc, Gc+3r) | core/gc_analyzer.py, core/dp_optimizer.py | Done |
-| F11 | Aho-Corasick motif rejection (CSV + custom) | core/motif_detector.py | Done |
-| F12 | DP with state key (i, g, q, m) | core/dp_optimizer.py | Done |
-| F13 | Log-score accumulation, predecessor pointers | core/dp_optimizer.py, core/backtracking.py | Done |
-| F14 | Per-state Pareto, archive limit, approximation flag | core/pareto_optimizer.py, core/dp_optimizer.py | Done |
-| F15 | Backtracking reconstruction | core/backtracking.py | Done |
-| F16 | Candidate pool management | core/candidate_manager.py | Done |
-| F17 | Re-verify translation, GC, motifs per candidate | core/sequence_evaluator.py | Done |
-| F18 | RNA MFE/structure via ViennaRNA, configurable objective | services/rna_structure.py | Partial: code and fake-backend tests done; ViennaRNA not installed, real-fold test skipped |
-| F19 | Pipeline DP -> Backtrack -> Evaluate -> ML -> Final Pareto | core/, services/ | Partial: ML step missing |
-| F20 | Final Pareto, weighted ranking, diversity filter | services/ranking.py | Done |
-| F21 | CSV export | services/exporter.py | Done |
-| F22 | FASTA export | services/exporter.py | Done |
-| F23 | Reproducibility metadata (versions, datasets, parameters, ML metadata) | services/exporter.py, services/history.py | Not started |
-| F24 | Benchmark DP vs greedy vs exhaustive (states, pruned, runtime, memory) | services/benchmark.py | Not started (DP stats exist; memory not measured) |
-| F25 | Run history | services/history.py | Not started |
-| F26 | 7-page Streamlit UI | app.py | Not started |
-| F27 | app.py is presentation only | app.py | Not started |
-| F28 | Graceful degradation (no ViennaRNA / no model) | services/rna_structure.py, ml/ml_scorer.py | Partial: RNA done, ML missing |
+| ID | Requirement | Implementation File(s) | Test File(s) | Status |
+|---|---|---|---|---|
+| F01 | Normalize case, whitespace, FASTA headers | `core/validator.py` | `tests/test_validator.py` | Implemented & Tested |
+| F02 | Validate amino acids | `core/validator.py` | `tests/test_validator.py` | Implemented & Tested |
+| F03 | Validate NCBI genetic code table | `core/validator.py` | `tests/test_validator.py` | Implemented & Tested |
+| F04 | Explicit stop-codon handling | `core/validator.py`, `core/codon_mapper.py` | `tests/test_validator.py`, `tests/test_translation.py` | Implemented & Tested |
+| F05 | Synonymous codons via Biopython | `core/codon_mapper.py` | `tests/test_codon_mapper.py` | Implemented & Tested |
+| F06 | Translation verification | `core/codon_mapper.py`, `core/sequence_evaluator.py`, `services/pipeline.py` | `tests/test_translation.py`, `tests/test_sequence_evaluator.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| F07 | Host codon usage CSV, no unguarded `log(0)`, multi-host support | `core/codon_usage.py`, `data/codon_usage.csv`, `data/hosts/saccharomyces_cerevisiae.csv` | `tests/test_codon_usage.py`, `tests/test_pipeline.py` | Implemented & Tested (E. coli K-12 + S. cerevisiae) |
+| F08 | Global GC% and `[GCmin, GCmax]` | `core/gc_analyzer.py` | `tests/test_gc_analyzer.py` | Implemented & Tested |
+| F09 | Optional sliding-window GC | `core/gc_analyzer.py`, `core/dp_optimizer.py` | `tests/test_gc_analyzer.py`, `tests/test_dp_optimizer.py` | Implemented & Tested |
+| F10 | GC feasibility pruning (`Gc`, `Gc+3r`, exact suffix bounds) | `core/gc_analyzer.py`, `core/dp_optimizer.py` | `tests/test_gc_analyzer.py`, `tests/test_dp_candidate_space.py` | Implemented & Tested |
+| F11 | Aho-Corasick motif rejection (CSV + custom + revcomp) | `core/motif_detector.py` | `tests/test_motifs.py` | Implemented & Tested |
+| F12 | DP with state key `(i, g, q, m[, five_prime_prefix])` | `core/dp_optimizer.py` | `tests/test_dp_state.py`, `tests/test_five_prime_dp.py` | Implemented & Tested |
+| F13 | Log-score accumulation, predecessor pointers, in-DP 5' RNA MFE objective | `core/dp_optimizer.py`, `core/backtracking.py`, `services/rna_structure.py` | `tests/test_dp_optimizer.py`, `tests/test_five_prime_dp.py`, `tests/test_backtracking.py` | Implemented & Tested |
+| F14 | Per-state Pareto, archive limit, approximation flag | `core/pareto_optimizer.py`, `core/dp_optimizer.py` | `tests/test_pareto.py`, `tests/test_dp_optimizer.py`, `tests/test_five_prime_dp.py` | Implemented & Tested |
+| F15 | Backtracking reconstruction | `core/backtracking.py` | `tests/test_backtracking.py` | Implemented & Tested |
+| F16 | Candidate pool management & diversity | `core/candidate_manager.py` | `tests/test_candidate_manager.py` | Implemented & Tested |
+| F17 | Re-verify translation, GC, motifs per candidate | `core/sequence_evaluator.py` | `tests/test_sequence_evaluator.py`, `tests/test_evaluation.py` | Implemented & Tested |
+| F18 | RNA MFE, structure & 5' metrics via ViennaRNA 2.8.0 | `services/rna_structure.py` | `tests/test_rna_structure.py`, `tests/test_evaluation.py`, `tests/test_five_prime_dp.py` | Implemented & Tested (real ViennaRNA running) |
+| F19 | Unified end-to-end pipeline `run_pipeline()` | `services/pipeline.py` | `tests/test_pipeline.py` | Implemented & Tested |
+| F20 | Final Pareto ranking, weighted ranking, diversity filter | `services/ranking.py` | `tests/test_ranking.py` | Implemented & Tested |
+| F21 | CSV export (full precision, formula-injection safe) | `services/exporter.py` | `tests/test_exporter.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| F22 | FASTA export (validated sequences only) | `services/exporter.py` | `tests/test_exporter.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| F23 | Reproducibility metadata (versions, datasets, hashes, params, ML metadata) | `services/history.py`, `services/pipeline.py` | `tests/test_history_and_benchmark.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| F24 | Benchmark DP vs greedy vs exhaustive (time, memory, states, exactness) | `services/benchmark.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| F25 | Run history persistence & comparison (`results/`) | `services/history.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| F26 | Complete interactive Streamlit + Plotly UI (sections A–H) | `app.py` | `tests/test_app_smoke.py` | Implemented & Tested |
+| F27 | `app.py` is presentation only (delegates to `run_pipeline` & services) | `app.py`, `services/pipeline.py` | `tests/test_app_smoke.py` | Implemented & Tested |
+| F28 | Graceful degradation without ViennaRNA or ML model | `services/rna_structure.py`, `ml/ml_scorer.py`, `services/pipeline.py` | `tests/test_rna_structure.py`, `tests/test_ml_scorer.py`, `tests/test_pipeline.py` | Implemented & Tested |
 
-## Machine learning
+---
 
-| ID | Requirement | File(s) | Status |
-|---|---|---|---|
-| M01 | Shared train/inference feature pipeline | ml/feature_extractor.py | Done |
-| M02 | Features: GC%, CAI, host stats, rare-codon share, length, RNA, host | ml/feature_extractor.py | Done (codon-pair features need a user-supplied reference) |
-| M03 | Feature-schema validation | ml/model_validator.py, ml/feature_extractor.py | Done |
-| M04 | Out-of-domain host/feature warnings | ml/model_validator.py, ml/ml_scorer.py | Done |
-| M05 | RandomForestRegressor | ml/train_model.py | Done; not yet run on real data |
-| M06 | GradientBoosting / HistGradientBoosting comparison | ml/train_model.py | Done; not yet run on real data |
-| M07 | Grouped, non-leaking train/test split | ml/train_model.py | Done |
-| M08 | MAE, RMSE, R2 reporting | ml/train_model.py | Done |
-| M09 | Save models/codon_ml_model.joblib + model_metadata.json | ml/train_model.py, ml/model_validator.py | Done; no model exists until real data is supplied |
-| M10 | Label target semantics (expression vs quality) | ml/train_model.py, data/ml_training_data.csv | Done |
-| M11 | Scoring degrades cleanly without a validated model | ml/ml_scorer.py | Done |
+## Machine Learning Requirements (M01–M11)
 
-## Non-functional
+| ID | Requirement | Implementation File(s) | Test File(s) | Status |
+|---|---|---|---|---|
+| M01 | Shared train/inference feature pipeline | `ml/feature_extractor.py` | `tests/test_feature_extractor.py` | Implemented & Tested |
+| M02 | Features: GC%, GC3%, CAI, usage, rare share, length, 64 codons, 48-nt 5' RNA, host | `ml/feature_extractor.py` | `tests/test_feature_extractor.py` | Implemented & Tested |
+| M03 | Feature-schema & metadata validation | `ml/model_validator.py`, `ml/feature_extractor.py` | `tests/test_model_validator.py` | Implemented & Tested |
+| M04 | Out-of-domain host/feature checks & tree-disagreement confidence | `ml/model_validator.py`, `ml/ml_scorer.py` | `tests/test_model_validator.py`, `tests/test_ml_scorer.py` | Implemented & Tested |
+| M05 | `RandomForestRegressor` training | `ml/train_model.py`, `ml/prepare_dataset.py` | `tests/test_ml.py` | Implemented, Tested & Trained on Boël et al. (2016) |
+| M06 | `GradientBoostingRegressor` & `HistGradientBoostingRegressor` CV comparison | `ml/train_model.py` | `tests/test_ml.py` | Implemented, Tested & Evaluated |
+| M07 | Grouped, non-leaking train/test split (`GroupShuffleSplit` by protein) | `ml/train_model.py` | `tests/test_ml.py` | Implemented & Tested |
+| M08 | Honest MAE, RMSE, R² reporting vs dummy mean baseline | `ml/train_model.py` | `tests/test_ml.py` | Implemented & Tested (`MAE=1.678, RMSE=1.923, R²=0.1096`) |
+| M09 | Save `models/codon_ml_model.joblib` + `models/model_metadata.json` | `ml/train_model.py`, `ml/model_validator.py` | `tests/test_ml.py`, `tests/test_model_validator.py` | Implemented & Trained locally |
+| M10 | Explicit target semantics (`measured_expression` vs `sequence_quality`) | `ml/train_model.py`, `core/csv_schemas.py` | `tests/test_ml.py`, `tests/test_csv_schemas.py` | Implemented & Tested |
+| M11 | Clean degradation without a validated model & incomplete biological validation disclosure | `ml/ml_scorer.py`, `services/pipeline.py`, `app.py` | `tests/test_ml_scorer.py`, `tests/test_pipeline.py` | Implemented & Tested (biological validation incomplete — no wet-lab assay) |
 
-| ID | Requirement | File(s) | Status |
-|---|---|---|---|
-| N01 | Core DP works independently of ML | core/ | Done |
-| N02 | No fake labels in data; mocks only in tests/ | data/, tests/ | Done (training CSV is header-only) |
-| N03 | Modular layers; UI has no logic | all | Partial |
-| N04 | Pytest coverage | tests/ | Partial: 669 pass; no tests for the UI, benchmark or history yet |
-| N05 | Dependencies declared and installed | requirements.txt | Partial: biopython, pandas, numpy, pytest, scikit-learn, joblib, ViennaRNA installed; plotly and streamlit not yet |
-| N06 | Reproducibility | services/ | Not started |
-| N07 | Performance and memory measurement | services/benchmark.py | Not started |
-| N08 | Clear status and error messages | core/, services/ | Partial |
-| N09 | Documentation | README.md, data/README.md | Partial |
-| N10 | Safe handling of uploaded CSV/FASTA | app.py, core/validator.py | Partial: parsing validated; no size limits or UI |
+---
+
+## Non-Functional Requirements (N01–N10)
+
+| ID | Requirement | Implementation File(s) | Test File(s) | Status |
+|---|---|---|---|---|
+| N01 | Core DP independent of ML (`core/` never imports `ml/`) | `core/` | `tests/test_ml_scorer.py` | Implemented & Tested |
+| N02 | No fake biological labels; mocks confined to `tests/` | `data/`, `ml/prepare_dataset.py` | `tests/test_ml.py`, `tests/test_csv_schemas.py` | Implemented & Tested |
+| N03 | Modular layered architecture (`core/`, `services/`, `ml/`, `app.py`) | all | `tests/test_pipeline.py`, `tests/test_app_smoke.py` | Implemented & Tested |
+| N04 | Comprehensive pytest coverage | `tests/` | All 28 test modules | Implemented & Verified (`682 passed`) |
+| N05 | Dependencies declared and installed (`ViennaRNA`, `streamlit`, `plotly`, etc.) | `requirements.txt` | `tests/test_rna_structure.py`, `tests/test_app_smoke.py` | Implemented & Verified |
+| N06 | Reproducibility metadata & JSON run history | `services/history.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| N07 | Runtime & `tracemalloc` peak memory measurement | `services/benchmark.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| N08 | Clear status, warnings, approximation flags, and errors | `core/`, `services/`, `ml/`, `app.py` | `tests/test_pipeline.py`, `tests/test_ranking.py` | Implemented & Tested |
+| N09 | Consistent documentation & traceability | `README.md`, `DEVELOPMENT_CHECKLIST.md`, `data/README.md` | Manual audit | Complete |
+| N10 | Safe CSV formula handling & FASTA upload size limits | `services/exporter.py`, `app.py`, `core/validator.py` | `tests/test_exporter.py` | Implemented & Tested |

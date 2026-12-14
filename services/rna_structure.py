@@ -36,7 +36,7 @@ from core.gc_analyzer import interval_distance
 
 _IMPORT_ERROR: Optional[str] = None
 try:
-    import RNA as _RNA  # ViennaRNA Python bindings
+    import RNA as _RNA  # type: ignore[import-not-found]  # ViennaRNA Python bindings
     _ORIGINAL_RNA_FOLD = _RNA.fold
 except Exception as _exc:  # missing package or unloadable binary
     _RNA = None

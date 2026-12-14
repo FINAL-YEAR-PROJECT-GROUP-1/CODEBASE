@@ -94,25 +94,25 @@ def test_csv_round_trip_restores_every_candidate(pipeline, everything, tmp_path)
     assert list(df["candidate_id"]) == [c.id for c in everything]  # order preserved
     assert list(df["dna_sequence"]) == [c.dna for c in everything]
     assert list(df["protein_sequence"]) == [c.protein for c in everything]
-    for row, c in zip(df.itertuples(), everything):
-        assert row.length_nt == len(c.dna) and row.length_codons == len(c.dna) // 3
-        assert row.gc_count == gc_count(c.dna) and row.gc_percent == pytest.approx(gc_percent(c.dna), rel=1e-12)
-        assert row.host == HOST and row.genetic_code_table == 1
+    for row, c in zip(df.to_dict("records"), everything):
+        assert row["length_nt"] == len(c.dna) and row["length_codons"] == len(c.dna) // 3
+        assert row["gc_count"] == gc_count(c.dna) and row["gc_percent"] == pytest.approx(gc_percent(c.dna), rel=1e-12)
+        assert row["host"] == HOST and row["genetic_code_table"] == 1
 
 
 def test_scores_survive_the_round_trip_exactly(pipeline, tmp_path):
     ranked = pipeline.result.ranked
     export_csv(ranked, tmp_path / "c.csv")
     df = read_candidates_csv(tmp_path / "c.csv")
-    for row, c in zip(df.itertuples(), ranked):
-        assert row.usage_suitability == pytest.approx(c.scores["usage_suitability"], rel=1e-12)
-        assert row.cai == pytest.approx(c.scores["cai"], rel=1e-12)
-        assert row.log_score == pytest.approx(c.scores["log_score"], rel=1e-12)
-        assert row.gc_suitability == pytest.approx(c.scores["gc_suitability"], rel=1e-12)
-        assert row.weighted_score == pytest.approx(c.scores["weighted_score"], rel=1e-12)
-        assert row.rna_mfe == pytest.approx(c.scores["mfe"], rel=1e-12)
-        assert row.rna_suitability == pytest.approx(c.scores["rna_suitability"], rel=1e-12)
-        assert row.rna_structure == c.flags["rna_structure"]
+    for row, c in zip(df.to_dict("records"), ranked):
+        assert row["usage_suitability"] == pytest.approx(c.scores["usage_suitability"], rel=1e-12)
+        assert row["cai"] == pytest.approx(c.scores["cai"], rel=1e-12)
+        assert row["log_score"] == pytest.approx(c.scores["log_score"], rel=1e-12)
+        assert row["gc_suitability"] == pytest.approx(c.scores["gc_suitability"], rel=1e-12)
+        assert row["weighted_score"] == pytest.approx(c.scores["weighted_score"], rel=1e-12)
+        assert row["rna_mfe"] == pytest.approx(c.scores["mfe"], rel=1e-12)
+        assert row["rna_suitability"] == pytest.approx(c.scores["rna_suitability"], rel=1e-12)
+        assert row["rna_structure"] == c.flags["rna_structure"]
 
 
 def test_ml_score_and_pareto_status_are_exported(pipeline, tmp_path):
@@ -124,7 +124,7 @@ def test_ml_score_and_pareto_status_are_exported(pipeline, tmp_path):
     assert list(df["pareto_rank"]) == [c.flags["pareto_rank"] for c in ranked]
     assert list(df["dominated_by_count"]) == [c.flags["dominated_by_count"] for c in ranked]
     assert list(df["ml_score"]) == pytest.approx([c.scores["ml_score"] for c in ranked], rel=1e-12)
-    assert df["pareto_front"].any() and df["ml_usable"].all() and set(df["ml_model_version"]) == {"1.0"}
+    assert bool(df["pareto_front"].any()) and bool(df["ml_usable"].all()) and set(df["ml_model_version"]) == {"1.0"}
     assert str(df["pareto_front"].dtype) == "boolean" and str(df["rank"].dtype) == "Int64"
 
 
@@ -132,7 +132,7 @@ def test_constraint_status_is_exported_for_valid_and_rejected_candidates(pipelin
     export_csv(everything, tmp_path / "c.csv")
     df = read_candidates_csv(tmp_path / "c.csv")
     valid, bad = df[df.candidate_id != "bad"], df[df.candidate_id == "bad"].iloc[0]
-    assert valid["valid"].all() and set(valid["failed_constraints"]) == {""}
+    assert bool(valid["valid"].all()) and set(valid["failed_constraints"]) == {""}
     assert set(valid["constraint_translation"]) == {"pass"} and set(valid["constraint_gc_windows"]) == {"n/a"}
     assert not bad["valid"]
     assert "translation" in bad["failed_constraints"].split(";") and bad["constraint_translation"] == "fail"
@@ -151,8 +151,8 @@ def test_missing_values_are_empty_not_zero(tmp_path):
     assert raw["rna_mfe"] == "" and raw["ml_score"] == "" and raw["valid"] == "" and raw["rank"] == ""
     assert raw["constraint_translation"] == "not_evaluated"
     df = read_candidates_csv(tmp_path / "c.csv")
-    assert math.isnan(df.loc[0, "rna_mfe"]) and df["valid"].isna().all()
-    assert df["rank"].isna().all() and df["pareto_front"].isna().all()
+    assert math.isnan(df.loc[0, "rna_mfe"]) and bool(df["valid"].isna().all())
+    assert bool(df["rank"].isna().all()) and bool(df["pareto_front"].isna().all())
 
 
 def test_gc_figures_come_from_the_dna_not_from_the_candidates_bookkeeping(tmp_path):

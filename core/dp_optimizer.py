@@ -1,0 +1,304 @@
+"""Multi-objective dynamic programming for codon optimisation.
+
+Algorithm (`optimize`)
+    1. Initialise one root state, StateKey.initial(automaton start), holding the root record.
+    2. Treat each amino acid as a stage. For stage i, `build_stages` retrieves the synonymous codons
+       allowed by the genetic code, the host table and the settings.
+    3. For every live state and every codon of the stage (a transition):
+         - advance the Aho-Corasick state and reject the transition if a prohibited motif ends in the codon;
+         - add the codon's GC nucleotides and prune it if the final GC interval can no longer be met
+           (exact suffix bounds);
+         - if a sliding-window constraint is set, reject windows outside the limits and update the context.
+    4. A surviving transition maps to a StateKey (i+1, g, q, m). States are reused: transitions that
+       reach an existing key share its archive instead of creating a new state.
+    5. For each predecessor record in the source archive a new record is built (cumulative log codon-usage
+       score, rare-codon count, predecessor pointer, selected codon) and inserted into the target archive,
+       which keeps only mutually non-dominated records (optionally capped; truncation is flagged).
+    6. After the last stage the surviving records are returned; sequences are rebuilt by backtracking.
+
+The DP uses only codon-usage statistics, GC and motif constraints. Machine learning is deliberately not part
+of any transition: ML scores are applied after reconstruction, to complete sequences.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from itertools import count
+from time import perf_counter
+from typing import NamedTuple, Optional
+
+from .backtracking import ParetoRecord, root_record
+from .codon_mapper import synonymous_codons
+from .codon_usage import CodonUsageTable
+from .gc_analyzer import GCConstraint, gc_count, suffix_gc_bounds, window_context, windows_ok_after_codon
+from .motif_detector import MotifDetector
+from .pareto_optimizer import ArchiveMap
+from .validator import STOP, normalize_sequence
+
+OBJECTIVES = ("log_score", "rare_codons")
+
+
+class StateKey(NamedTuple):
+    """Identity of a DP state, the PRD key (i, g, q, m). Immutable, hashable, equal iff all four fields are equal.
+
+    Two partial sequences may share a state, and so compete on objectives only, when every future
+    transition behaves identically for both. That requires all of:
+
+    * position (i): the amino acid still to place, hence the allowed codons and remaining length;
+    * gc (g): the final GC count is g plus the future codons' GC, so g decides whether the GC interval
+      can still be met. Different g means different feasibility, so the paths cannot stand in for each other;
+    * motif_state (m): the Aho-Corasick state encodes which prefix of each prohibited motif is pending.
+      The same next codon can complete a motif from one state and not from another;
+    * context (q): the trailing nucleotides a sliding-window GC check will still look at. It is empty when
+      no window constraint is configured, so it never splits states needlessly, and at most window-1 nt long,
+      so keys stay small.
+
+    Merging states that differ in any field would let a better-scoring prefix discard a prefix whose
+    future is different, losing sequences that are valid (or keeping ones that are not).
+    """
+
+    position: int
+    gc: int
+    context: str
+    motif_state: int
+
+    @classmethod
+    def initial(cls, motif_state: int = 0) -> "StateKey":
+        return cls(0, 0, "", motif_state)
+
+    def advance(self, codon_gc: int, context: str, motif_state: int) -> "StateKey":
+        """Key after placing one codon with `codon_gc` GC nucleotides."""
+        return StateKey(self.position + 1, self.gc + codon_gc, context, motif_state)
+
+
+class CodonChoice(NamedTuple):
+    """One transition option at a stage, with everything the DP needs precomputed."""
+
+    codon: str
+    gc: int
+    log_freq: float
+    is_rare: int
+
+
+@dataclass(frozen=True)
+class DPSettings:
+    gc_min: float = 40.0
+    gc_max: float = 60.0
+    window_size: Optional[int] = None  # nt; None disables sliding-window GC
+    window_gc_min: Optional[float] = None  # default: gc_min
+    window_gc_max: Optional[float] = None  # default: gc_max
+    archive_limit: Optional[int] = 50  # per state key; None keeps the exact front
+    min_relative_adaptiveness: float = 0.0  # drop codons below this fraction of the best synonym
+    rare_threshold: float = 0.2  # relative adaptiveness below this counts as "rare"
+    objectives: tuple[str, ...] = OBJECTIVES
+    # False keeps every constraint-satisfying sequence instead of only non-dominated ones. Exponential:
+    # for verification on short proteins, not for real runs.
+    prune_dominated: bool = True
+    # True keeps distinct sequences whose objective vectors are identical instead of one representative.
+    keep_equal_objectives: bool = False
+
+    def __post_init__(self) -> None:
+        if "log_score" not in self.objectives or not set(self.objectives) <= set(OBJECTIVES):
+            raise ValueError(f"objectives must include 'log_score' and be a subset of {OBJECTIVES}")
+        if self.window_size is not None and self.window_size < 3:
+            raise ValueError("window_size must be >= 3 nt")
+        if not 0 <= self.min_relative_adaptiveness <= 1:
+            raise ValueError("min_relative_adaptiveness must be in [0, 1]")
+
+    @property
+    def window_bounds(self) -> tuple[float, float]:
+        lo = self.gc_min if self.window_gc_min is None else self.window_gc_min
+        hi = self.gc_max if self.window_gc_max is None else self.window_gc_max
+        return lo, hi
+
+
+@dataclass
+class DPStats:
+    states_explored: int = 0  # states expanded (the root included)
+    states_created: int = 0  # distinct states first reached by a surviving transition
+    states_reused: int = 0  # surviving transitions that landed in an existing state
+    dead_end_states: int = 0  # expanded states none of whose transitions survived
+    transitions_evaluated: int = 0
+    pruned_motif: int = 0  # transitions rejected by the motif automaton
+    pruned_gc: int = 0  # transitions that made the GC interval unreachable
+    pruned_window: int = 0  # transitions rejected by the sliding-window check
+    records_created: int = 0
+    dominated_discarded: int = 0
+    archive_truncations: int = 0
+    max_layer_states: int = 0
+    runtime_s: float = 0.0
+
+    @property
+    def pruned_total(self) -> int:
+        return self.pruned_motif + self.pruned_gc + self.pruned_window
+
+    @property
+    def transitions_survived(self) -> int:
+        """Always equals states_created + states_reused."""
+        return self.transitions_evaluated - self.pruned_total
+
+
+@dataclass
+class DPResult:
+    protein: str
+    settings: DPSettings
+    labels: list[ParetoRecord] = field(default_factory=list)  # final-stage records, not yet reconstructed
+    stats: DPStats = field(default_factory=DPStats)
+    approximate: bool = False  # True if an archive limit discarded non-dominated labels
+    search_space: int = 0  # number of DNA sequences encoding the protein, before any constraint
+    layer_sizes: list[int] = field(default_factory=list)  # states reached after each stage
+    messages: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.labels)
+
+
+def build_stages(
+    protein: str, usage: CodonUsageTable, settings: DPSettings
+) -> tuple[list[list[CodonChoice]], int]:
+    """Per-position codon options for a normalised protein, and the unconstrained search-space size."""
+    stages: list[list[CodonChoice]] = []
+    search_space = 1
+    for aa in protein:
+        synonyms = synonymous_codons(aa, usage.table_id)  # raises for amino acids this code cannot encode
+        search_space *= len(synonyms)
+        allowed = usage.allowed_codons(aa, settings.min_relative_adaptiveness)
+        stages.append([
+            CodonChoice(c, gc_count(c), usage.log_frequency(c),
+                        int(usage.relative_adaptiveness(c) < settings.rare_threshold))
+            for c in allowed
+        ])
+    return stages, search_space
+
+
+def optimize(
+    protein: str,
+    usage: CodonUsageTable,
+    detector: Optional[MotifDetector] = None,
+    settings: Optional[DPSettings] = None,
+) -> DPResult:
+    """Run the DP. A trailing '*' in `protein` adds an explicit stop-codon stage."""
+    t0 = perf_counter()
+    settings = settings or DPSettings()
+    detector = detector or MotifDetector()
+
+    prot = normalize_sequence(protein)
+    if not prot:
+        raise ValueError("protein is empty")
+    if STOP in prot[:-1]:
+        raise ValueError("internal stop '*' is not allowed")
+
+    stages, search_space = build_stages(prot, usage, settings)
+    n = len(stages)
+    result = DPResult(protein=prot, settings=settings, search_space=search_space)
+    stats = result.stats
+
+    constraint = GCConstraint(settings.gc_min, settings.gc_max, 3 * n)
+    lo, hi = suffix_gc_bounds([[ch.codon for ch in st] for st in stages])
+    if not constraint.satisfiable or lo[0] > constraint.max_count or hi[0] < constraint.min_count:
+        result.messages.append(
+            f"GC interval [{settings.gc_min}, {settings.gc_max}]% is unreachable for this protein "
+            f"(achievable {100 * lo[0] / (3 * n):.1f}-{100 * hi[0] / (3 * n):.1f}%)"
+        )
+        stats.runtime_s = perf_counter() - t0
+        return result
+
+    window = settings.window_size
+    win_constraint = None
+    if window is not None:
+        w_lo, w_hi = settings.window_bounds
+        win_constraint = GCConstraint(w_lo, w_hi, window)
+
+    use_rare = "rare_codons" in settings.objectives
+
+    def vector(log_score: float, rare: int) -> tuple[float, ...]:
+        return (log_score, -float(rare)) if use_rare else (log_score,)
+
+    def new_layer() -> ArchiveMap[StateKey, ParetoRecord]:
+        return ArchiveMap(settings.archive_limit, settings.prune_dominated, keep_equal=settings.keep_equal_objectives)
+
+    motif_cache: dict[tuple[int, str], Optional[int]] = {}
+
+    def advance(m: int, codon: str) -> Optional[int]:
+        key = (m, codon)
+        if key not in motif_cache:
+            motif_cache[key] = detector.advance_codon(m, codon)
+        return motif_cache[key]
+
+    # 1. Initialise: the root state holds the root record.
+    ids = count(1)  # candidate_id for every record created in this run (the root is 0)
+    root = root_record()
+    root.objectives = vector(0.0, 0)
+    layer = new_layer()
+    layer.add(StateKey.initial(detector.start_state), root.objectives, root)
+
+    # 2. Process amino acid positions sequentially.
+    for i, stage in enumerate(stages):
+        nxt = new_layer()
+        remaining = n - i - 1
+        stats.states_explored += len(layer)
+        for key, archive in layer.items():
+            g, q, m = key.gc, key.context, key.motif_state
+            survived = False
+            # 3. Generate codon transitions.
+            for choice in stage:
+                stats.transitions_evaluated += 1
+                m2 = advance(m, choice.codon)  # update the automaton state
+                if m2 is None:  # a prohibited motif ends inside this codon
+                    stats.pruned_motif += 1
+                    continue
+                g2 = g + choice.gc  # update the GC count
+                if not constraint.is_feasible(g2, remaining, lo[i + 1], hi[i + 1]):
+                    stats.pruned_gc += 1
+                    continue
+                if window is not None:
+                    if not windows_ok_after_codon(q, choice.codon, window, win_constraint):
+                        stats.pruned_window += 1
+                        continue
+                    q2 = window_context(q, choice.codon, window)
+                else:
+                    q2 = ""
+                survived = True
+                # 4. Reuse an existing state when the key matches.
+                key2 = key.advance(choice.gc, q2, m2)
+                arch2, created = nxt.get_or_create(key2)
+                if created:
+                    stats.states_created += 1
+                else:
+                    stats.states_reused += 1
+                # 5. Extend every record of the source state and insert it into the target archive.
+                for _, parent in archive.entries:
+                    log_score = parent.log_score + choice.log_freq  # cumulative codon-usage score
+                    rare_total = parent.rare_codons + choice.is_rare
+                    record = ParetoRecord(
+                        choice.codon, parent, i + 1, g2, log_score, rare_total,
+                        candidate_id=next(ids), objectives=vector(log_score, rare_total),
+                    )
+                    stats.records_created += 1
+                    arch2.add(record.objectives, record)
+            if not survived:
+                stats.dead_end_states += 1
+
+        if not nxt:
+            result.messages.append(
+                f"no feasible sequence: every transition was pruned at position {i + 1} "
+                f"(motif={stats.pruned_motif}, GC={stats.pruned_gc}, window={stats.pruned_window})"
+            )
+            stats.runtime_s = perf_counter() - t0
+            return result
+        stats.dominated_discarded += nxt.dominated_discarded
+        stats.archive_truncations += nxt.truncated_states
+        stats.max_layer_states = max(stats.max_layer_states, len(nxt))
+        result.layer_sizes.append(len(nxt))
+        layer = nxt
+
+    # 6. Collect the final records; sequences are rebuilt later by backtracking.
+    result.labels = [rec for rec in layer.records() if constraint.satisfied(rec.gc)]
+    result.approximate = stats.archive_truncations > 0
+    if result.approximate:
+        result.messages.append(
+            f"archive limit {settings.archive_limit} discarded non-dominated labels in "
+            f"{stats.archive_truncations} state(s); results are approximate"
+        )
+    stats.runtime_s = perf_counter() - t0
+    return result

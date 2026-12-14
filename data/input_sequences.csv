@@ -1,0 +1,4 @@
+id,protein_sequence,host,genetic_code_table,description
+insulin_B_chain,FVNQHLCGSHLVEALYLVCGERGFFYTPKT,Escherichia coli K-12,1,Human insulin B chain (30 aa)
+insulin_A_chain,GIVEQCCTSICSLYQLENYCN,Escherichia coli K-12,1,Human insulin A chain (21 aa)
+demo_peptide,MKTAYIAKQR,Escherichia coli K-12,1,Short demo peptide for smoke tests

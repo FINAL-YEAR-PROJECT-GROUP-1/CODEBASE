@@ -1,0 +1,208 @@
+"""Scoring complete candidate sequences with the trained model.
+
+ML scores only complete, reconstructed candidates, after the DP and the hard-constraint evaluation. It takes no
+part in choosing codons: the DP never imports this package (a test enforces that).
+
+What a prediction carries
+    candidate_id, the predicted target (in the units and meaning stored in the model metadata), the host,
+    whether the host was in the training data, whether every feature lay inside the training range, the
+    model version, and warnings. `usable` is True only for a prediction that is safe to feed ranking:
+    the host was trained on and (unless allowed) every feature is in range. Only usable predictions are
+    written to `candidate.scores['ml_score']`, which is the ranking objective; the raw prediction is always
+    kept in `ml_score_raw` so nothing is hidden. Candidates that failed a hard constraint are never scored.
+
+Missing or unusable models are reported, not raised, by `load_scorer` and `model_status`: the optimizer
+works without ML and the UI can show why ML is unavailable.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Optional, Union
+
+import pandas as pd
+
+from core.candidate_manager import Candidate
+from ml import model_validator as mv
+from ml.feature_extractor import FeatureError, FeatureExtractor, align_frame
+
+
+@dataclass(frozen=True)
+class ModelStatus:
+    available: bool
+    message: str
+    model_version: Optional[str] = None
+    model_type: Optional[str] = None
+    target_semantics: Optional[str] = None
+    trained_hosts: tuple[str, ...] = ()
+    biological_validation_complete: bool = False
+    warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MLPrediction:
+    candidate_id: str
+    score: Optional[float]  # the model's predicted target; None if the candidate was not scored
+    host: str
+    supported_host: bool  # the host appeared in the training data
+    in_domain: bool  # supported host and every feature inside the training range
+    usable: bool  # safe to feed ranking (see module docstring)
+    target_semantics: str
+    model_version: str
+    higher_is_better: bool = True
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def ranking_score(self) -> Optional[float]:
+        """The prediction oriented so that larger is better, as ranking expects."""
+        if self.score is None:
+            return None
+        return self.score if self.higher_is_better else -self.score
+
+
+def model_status(
+    model_path: Union[str, Path, None] = None, metadata_path: Union[str, Path, None] = None
+) -> ModelStatus:
+    """Is a valid model on disk? Reads the metadata and checks the file hash; never unpickles the model."""
+    model_path = Path(model_path) if model_path else mv.DEFAULT_MODEL_PATH
+    try:
+        meta = mv.load_metadata(metadata_path)
+    except mv.ModelError as exc:
+        return ModelStatus(False, f"{exc}; ML scoring is unavailable (the optimizer works without it)")
+    if not model_path.is_file():
+        return ModelStatus(False, f"model file not found: {model_path}; ML scoring is unavailable")
+    if mv.sha256_file(model_path) != meta.model_sha256:
+        return ModelStatus(False, f"{model_path.name} does not match its metadata hash; it will not be loaded")
+    notes = [] if meta.biological_validation_complete else ["biological validation is incomplete"]
+    return ModelStatus(
+        True, f"model {meta.model_version} ({meta.model_type}) available", meta.model_version, meta.model_type,
+        meta.target_semantics, tuple(sorted(meta.trained_hosts)), meta.biological_validation_complete, tuple(notes),
+    )
+
+
+class MLScorer:
+    """A loaded model bound to a feature extractor whose schema it has been checked against."""
+
+    def __init__(self, loaded: mv.LoadedModel, extractor: FeatureExtractor):
+        mv.require_compatible(loaded.metadata, extractor, loaded.model)  # FeatureMismatchError if they disagree
+        self.model = loaded.model
+        self.metadata = loaded.metadata
+        self.extractor = extractor
+        self.load_warnings = tuple(loaded.warnings)
+
+    @classmethod
+    def load(
+        cls,
+        extractor: FeatureExtractor,
+        model_path: Union[str, Path, None] = None,
+        metadata_path: Union[str, Path, None] = None,
+    ) -> "MLScorer":
+        """Load and validate; raises ModelNotFoundError, ModelValidationError or FeatureMismatchError."""
+        return cls(mv.load_model(model_path, metadata_path), extractor)
+
+    @property
+    def status(self) -> ModelStatus:
+        m = self.metadata
+        warnings = list(self.load_warnings)
+        if not m.biological_validation_complete:
+            warnings.append("biological validation is incomplete")
+        return ModelStatus(
+            True, f"model {m.model_version} ({m.model_type}) loaded", m.model_version, m.model_type,
+            m.target_semantics, tuple(sorted(m.trained_hosts)), m.biological_validation_complete, tuple(warnings),
+        )
+
+    def _prediction(self, cid: str, host: str, score: Optional[float], supported: bool, in_domain: bool,
+                    usable: bool, warnings: list[str]) -> MLPrediction:
+        m = self.metadata
+        return MLPrediction(cid, score, host, supported, in_domain, usable, m.target_semantics, m.model_version,
+                            m.higher_is_better, tuple(warnings))
+
+    def score_candidates(
+        self, candidates: Iterable[Candidate], host: str, allow_out_of_domain: bool = False
+    ) -> list[MLPrediction]:
+        """Predict the target for complete candidates. One MLPrediction per candidate, in input order."""
+        cands = list(candidates)
+        for c in cands:
+            if not isinstance(c, Candidate):
+                raise TypeError(
+                    f"ML scores complete Candidate objects only, got {type(c).__name__}; partial DP records "
+                    "must be reconstructed and validated first"
+                )
+        results: dict[int, MLPrediction] = {}
+        rows, row_index, features_by_index = [], [], {}
+        for i, c in enumerate(cands):
+            if c.flags.get("valid") is False:
+                results[i] = self._prediction(c.id, host, None, False, False, False,
+                                              ["not scored: the candidate failed a hard constraint"])
+                continue
+            try:
+                feats = self.extractor.extract(c.dna, host, c.protein)
+            except FeatureError as exc:
+                results[i] = self._prediction(c.id, host, None, False, False, False, [f"not scored: {exc}"])
+                continue
+            rows.append(feats)
+            row_index.append(i)
+            features_by_index[i] = feats
+        if rows:
+            frame = align_frame(pd.DataFrame(rows, columns=list(self.extractor.feature_names)), self.extractor.schema)
+            predictions = self.model.predict(frame)
+            for i, value in zip(row_index, predictions):
+                c = cands[i]
+                domain = mv.check_domain(self.metadata, host, features_by_index[i])
+                warnings = list(domain.warnings)
+                score = float(value)
+                if not math.isfinite(score):
+                    results[i] = self._prediction(c.id, host, None, domain.host_supported, False, False,
+                                                  warnings + ["not scored: the model returned a non-finite value"])
+                    continue
+                usable = domain.host_supported and (domain.in_domain or allow_out_of_domain)
+                if domain.host_supported and not domain.in_domain and not allow_out_of_domain:
+                    warnings.append("prediction not used for ranking: outside the training domain")
+                results[i] = self._prediction(c.id, host, score, domain.host_supported, domain.in_domain, usable, warnings)
+        return [results[i] for i in range(len(cands))]
+
+    def annotate_candidates(
+        self, candidates: Iterable[Candidate], host: str, allow_out_of_domain: bool = False
+    ) -> list[MLPrediction]:
+        """Score candidates and record the results on them (see the module docstring for what is written)."""
+        cands = list(candidates)
+        predictions = self.score_candidates(cands, host, allow_out_of_domain)
+        for c, p in zip(cands, predictions):
+            if p.score is not None:
+                c.scores["ml_score_raw"] = p.score
+            if p.usable:
+                c.scores["ml_score"] = p.ranking_score
+            c.flags.update(ml_usable=p.usable, ml_supported_host=p.supported_host, ml_in_domain=p.in_domain,
+                           ml_warnings=list(p.warnings), ml_model_version=p.model_version,
+                           ml_target_semantics=p.target_semantics)
+        return predictions
+
+
+def load_scorer(
+    extractor: FeatureExtractor,
+    model_path: Union[str, Path, None] = None,
+    metadata_path: Union[str, Path, None] = None,
+) -> tuple[Optional[MLScorer], ModelStatus]:
+    """Load the scorer if possible. Never raises for model problems: returns (None, status) instead."""
+    try:
+        scorer = MLScorer.load(extractor, model_path, metadata_path)
+    except mv.ModelNotFoundError as exc:
+        return None, ModelStatus(False, f"{exc}; ML scoring is unavailable (the optimizer works without it)")
+    except mv.FeatureMismatchError as exc:
+        return None, ModelStatus(False, f"the model is incompatible with the current feature extractor: {exc}")
+    except mv.ModelError as exc:
+        return None, ModelStatus(False, f"the model cannot be used: {exc}")
+    return scorer, scorer.status
+
+
+def annotate_with_ml(
+    scorer: Optional[MLScorer],
+    candidates: Iterable[Candidate],
+    host: str,
+    allow_out_of_domain: bool = False,
+) -> tuple[list[MLPrediction], Optional[str]]:
+    """Annotate when a scorer exists; otherwise leave the candidates untouched and say so."""
+    if scorer is None:
+        return [], "ML scoring skipped: no usable model"
+    return scorer.annotate_candidates(candidates, host, allow_out_of_domain), None

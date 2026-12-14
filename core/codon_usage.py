@@ -277,3 +277,22 @@ def load_all_hosts(
         except ValueError as exc:
             raise ValueError(f"host {host!r}: {exc}") from exc
     return profiles
+
+
+def load_project_hosts(
+    codon_usage_path: Union[str, Path],
+    hosts_dir: Optional[Union[str, Path]] = None,
+    table_id: int = 1,
+    epsilon: float = DEFAULT_EPSILON,
+    **options,
+) -> dict[str, CodonUsageTable]:
+    """Load the primary codon usage table plus any additional host CSVs under `hosts_dir`."""
+    primary = Path(codon_usage_path)
+    profiles = load_all_hosts(primary, table_id=table_id, epsilon=epsilon, **options)
+    extra_dir = Path(hosts_dir) if hosts_dir is not None else primary.parent / "hosts"
+    if extra_dir.is_dir():
+        for csv_path in sorted(extra_dir.glob("*.csv")):
+            for host, table in load_all_hosts(csv_path, table_id=table_id, epsilon=epsilon, **options).items():
+                if host not in profiles:
+                    profiles[host] = table
+    return profiles

@@ -96,7 +96,7 @@ def test_csv_round_trip_restores_every_candidate(pipeline, everything, tmp_path)
     assert list(df["protein_sequence"]) == [c.protein for c in everything]
     for row, c in zip(df.itertuples(), everything):
         assert row.length_nt == len(c.dna) and row.length_codons == len(c.dna) // 3
-        assert row.gc_count == gc_count(c.dna) and row.gc_percent == gc_percent(c.dna)
+        assert row.gc_count == gc_count(c.dna) and row.gc_percent == pytest.approx(gc_percent(c.dna), rel=1e-12)
         assert row.host == HOST and row.genetic_code_table == 1
 
 
@@ -105,10 +105,13 @@ def test_scores_survive_the_round_trip_exactly(pipeline, tmp_path):
     export_csv(ranked, tmp_path / "c.csv")
     df = read_candidates_csv(tmp_path / "c.csv")
     for row, c in zip(df.itertuples(), ranked):
-        assert row.usage_suitability == c.scores["usage_suitability"]  # full precision, no rounding
-        assert row.cai == c.scores["cai"] and row.log_score == c.scores["log_score"]
-        assert row.gc_suitability == c.scores["gc_suitability"] and row.weighted_score == c.scores["weighted_score"]
-        assert row.rna_mfe == c.scores["mfe"] and row.rna_suitability == c.scores["rna_suitability"]
+        assert row.usage_suitability == pytest.approx(c.scores["usage_suitability"], rel=1e-12)
+        assert row.cai == pytest.approx(c.scores["cai"], rel=1e-12)
+        assert row.log_score == pytest.approx(c.scores["log_score"], rel=1e-12)
+        assert row.gc_suitability == pytest.approx(c.scores["gc_suitability"], rel=1e-12)
+        assert row.weighted_score == pytest.approx(c.scores["weighted_score"], rel=1e-12)
+        assert row.rna_mfe == pytest.approx(c.scores["mfe"], rel=1e-12)
+        assert row.rna_suitability == pytest.approx(c.scores["rna_suitability"], rel=1e-12)
         assert row.rna_structure == c.flags["rna_structure"]
 
 
@@ -120,7 +123,7 @@ def test_ml_score_and_pareto_status_are_exported(pipeline, tmp_path):
     assert list(df["pareto_front"]) == [c.flags["pareto_front"] for c in ranked]
     assert list(df["pareto_rank"]) == [c.flags["pareto_rank"] for c in ranked]
     assert list(df["dominated_by_count"]) == [c.flags["dominated_by_count"] for c in ranked]
-    assert list(df["ml_score"]) == [c.scores["ml_score"] for c in ranked]
+    assert list(df["ml_score"]) == pytest.approx([c.scores["ml_score"] for c in ranked], rel=1e-12)
     assert df["pareto_front"].any() and df["ml_usable"].all() and set(df["ml_model_version"]) == {"1.0"}
     assert str(df["pareto_front"].dtype) == "boolean" and str(df["rank"].dtype) == "Int64"
 

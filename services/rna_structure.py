@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Iterable, Optional
 
 from core.candidate_manager import Candidate
@@ -36,8 +37,10 @@ from core.gc_analyzer import interval_distance
 _IMPORT_ERROR: Optional[str] = None
 try:
     import RNA as _RNA  # ViennaRNA Python bindings
+    _ORIGINAL_RNA_FOLD = _RNA.fold
 except Exception as _exc:  # missing package or unloadable binary
     _RNA = None
+    _ORIGINAL_RNA_FOLD = None
     _IMPORT_ERROR = f"{type(_exc).__name__}: {_exc}"
 
 
@@ -138,6 +141,32 @@ def _ensemble_metrics(rna: str, structure: str, mfe: float) -> dict[str, float]:
         return {}
 
 
+@lru_cache(maxsize=65536)
+def _cached_fold(rna: str) -> tuple[str, float]:
+    structure, mfe = _RNA.fold(rna)
+    return structure, float(mfe)
+
+
+def five_prime_mfe(dna: str, five_prime_nt: int = 30) -> Optional[float]:
+    """MFE (kcal/mol) of the opening `five_prime_nt` nucleotides transcribed to RNA.
+
+    Higher values (closer to 0.0 kcal/mol) indicate weaker 5' secondary structure and better
+    accessibility around the translation start region. Returns None if ViennaRNA is unavailable.
+    """
+    if five_prime_nt < 1:
+        raise ValueError("five_prime_nt must be positive")
+    if _RNA is None:
+        return None
+    rna = dna_to_rna(dna)[:five_prime_nt]
+    if not rna:
+        raise ValueError("empty sequence")
+    if _RNA.fold is _ORIGINAL_RNA_FOLD:
+        _, mfe = _cached_fold(rna)
+        return mfe
+    _, mfe = _RNA.fold(rna)
+    return float(mfe)
+
+
 def fold_dna(
     dna: str,
     window: Optional[int] = None,
@@ -195,6 +224,15 @@ def annotate_candidates(candidates: Iterable[Candidate], settings: RNASettings) 
             if value is not None:
                 c.scores[name] = value
         c.flags["rna_structure"] = res.structure
+        if res.length_folded <= settings.five_prime_nt:
+            c.scores["five_prime_mfe"] = res.mfe
+        else:
+            try:
+                fp_mfe = five_prime_mfe(c.dna, settings.five_prime_nt)
+                if fp_mfe is not None:
+                    c.scores["five_prime_mfe"] = fp_mfe
+            except Exception:
+                pass
         suit = rna_suitability(res.mfe_per_nt, settings)
         if suit is not None:
             c.scores["rna_suitability"] = suit

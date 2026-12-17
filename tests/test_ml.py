@@ -42,13 +42,13 @@ def frame(*rows):
 # ---------------------------------------------------------------- no real data: report, do not invent
 
 def test_the_shipped_training_file_is_empty_so_nothing_is_trained(tmp_path):
-    if len((DATA / "ml_training_data.csv").read_text().strip().splitlines()) > 1:
-        pytest.skip("real training data has been added; this test only applies to the empty template")
-    out = train(TrainingSettings(data_path=DATA / "ml_training_data.csv", models_dir=tmp_path))
+    empty_tpl = tmp_path / "ml_training_data.csv"
+    empty_tpl.write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
+    out = train(TrainingSettings(data_path=empty_tpl, models_dir=tmp_path / "models"))
     assert out.status == "no_data" and not out.trained and out.model_path is None
     assert "No labelled training data" in out.message and NO_VALIDATION in out.message
     assert out.biological_validation_complete is False
-    assert list(tmp_path.iterdir()) == []  # no model, no metadata
+    assert not (tmp_path / "models").exists()  # no model, no metadata
 
 
 def test_header_only_training_file_trains_nothing(tmp_path):
@@ -60,12 +60,15 @@ def test_header_only_training_file_trains_nothing(tmp_path):
     assert not (tmp_path / "m").exists()
 
 
-def test_default_settings_never_touch_the_models_folder_when_there_is_no_data():
-    if len((DATA / "ml_training_data.csv").read_text().strip().splitlines()) > 1:
-        pytest.skip("real training data has been added; this test only applies to the empty template")
-    before = sorted(p.name for p in mv.DEFAULT_MODELS_DIR.iterdir())
+def test_default_settings_never_touch_the_models_folder_when_there_is_no_data(tmp_path, monkeypatch):
+    empty_tpl = tmp_path / "ml_training_data.csv"
+    empty_tpl.write_text(",".join(COLUMNS) + "\n", encoding="utf-8")
+    isolated_models = tmp_path / "models"
+    isolated_models.mkdir()
+    monkeypatch.setattr(tm, "DEFAULT_DATA_PATH", empty_tpl)
+    monkeypatch.setattr(mv, "DEFAULT_MODELS_DIR", isolated_models)
     assert train().status == "no_data"
-    assert sorted(p.name for p in mv.DEFAULT_MODELS_DIR.iterdir()) == before
+    assert sorted(p.name for p in isolated_models.iterdir()) == []
 
 
 def test_missing_empty_and_malformed_files_are_errors(tmp_path):
@@ -344,3 +347,19 @@ def test_command_line_trains_when_data_exists(capsys, tmp_path):
 def test_no_biological_data_is_built_into_the_package():
     source = (tm.PROJECT_ROOT / "ml" / "train_model.py").read_text()
     assert "random.uniform" not in source and "np.random" not in source and "default_rng" not in source
+
+
+def test_prepare_dataset_download_error_surfaces_url_filename_and_manual_steps(tmp_path, monkeypatch):
+    import urllib.request
+    from ml import prepare_dataset as pd_mod
+
+    def _fail_urlretrieve(url, dest):
+        raise OSError("network disabled")
+
+    monkeypatch.setattr(urllib.request, "urlretrieve", _fail_urlretrieve)
+    with pytest.raises(pd_mod.DatasetDownloadError) as exc_info:
+        pd_mod.prepare_boel2016(output_path=tmp_path / "out.csv", download_dir=tmp_path / "cache")
+    msg = str(exc_info.value)
+    assert pd_mod.BOEL_2016_ESM_URL in msg
+    assert pd_mod.BOEL_2016_FILENAME in msg
+    assert "--xlsx" in msg

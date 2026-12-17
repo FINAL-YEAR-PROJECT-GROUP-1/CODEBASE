@@ -24,6 +24,7 @@ from typing import Any, Iterable, Optional, Union
 import pandas as pd
 
 from core.candidate_manager import Candidate
+from core.validator import STOP, normalize_sequence
 from ml import model_validator as mv
 from ml.feature_extractor import FeatureError, FeatureExtractor, align_frame
 
@@ -38,6 +39,25 @@ class ModelStatus:
     trained_hosts: tuple[str, ...] = ()
     biological_validation_complete: bool = False
     warnings: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MLApplicabilityReport:
+    """Pre-run ML applicability summary derived from saved model metadata without scoring."""
+
+    model_exists: bool
+    model_message: str
+    supported_hosts: tuple[str, ...]
+    host: str
+    host_supported: bool
+    protein_length_aa: int
+    domain_min_aa: Optional[int]
+    domain_max_aa: Optional[int]
+    length_in_domain: Optional[bool]
+    will_execute: bool
+    will_affect_ranking: bool
+    action: str  # "execute" | "execute_raw_only_out_of_domain" | "skip"
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -80,6 +100,150 @@ def model_status(
     return ModelStatus(
         True, f"model {meta.model_version} ({meta.model_type}) available", meta.model_version, meta.model_type,
         meta.target_semantics, tuple(sorted(meta.trained_hosts)), meta.biological_validation_complete, tuple(notes),
+    )
+
+
+def check_ml_applicability(
+    protein_or_length: Union[str, int],
+    host: str,
+    ml_enabled: bool = True,
+    allow_out_of_domain: bool = False,
+    model_path: Union[str, Path, None] = None,
+    metadata_path: Union[str, Path, None] = None,
+) -> MLApplicabilityReport:
+    """Determine before running optimization whether ML will execute, run raw-only, or be skipped."""
+    if isinstance(protein_or_length, int):
+        length_aa = max(0, protein_or_length)
+    else:
+        length_aa = len(normalize_sequence(str(protein_or_length)).rstrip(STOP))
+
+    disk = model_status(model_path, metadata_path)
+    if not disk.available:
+        return MLApplicabilityReport(
+            model_exists=False,
+            model_message=disk.message,
+            supported_hosts=(),
+            host=host,
+            host_supported=False,
+            protein_length_aa=length_aa,
+            domain_min_aa=None,
+            domain_max_aa=None,
+            length_in_domain=None,
+            will_execute=False,
+            will_affect_ranking=False,
+            action="skip",
+            reason=disk.message,
+        )
+
+    meta = mv.load_metadata(metadata_path)
+    supported_hosts = tuple(sorted(meta.trained_hosts))
+    host_supported = host in meta.trained_hosts
+
+    ranges = meta.training_domain.get("feature_ranges", {}) if isinstance(meta.training_domain, dict) else {}
+    codon_range = ranges.get("length_codons")
+    if isinstance(codon_range, (list, tuple)) and len(codon_range) == 2:
+        min_aa: Optional[int] = int(round(float(codon_range[0])))
+        max_aa: Optional[int] = int(round(float(codon_range[1])))
+    else:
+        nt_range = ranges.get("length_nt")
+        if isinstance(nt_range, (list, tuple)) and len(nt_range) == 2:
+            min_aa = int(round(float(nt_range[0]) / 3.0))
+            max_aa = int(round(float(nt_range[1]) / 3.0))
+        else:
+            min_aa, max_aa = None, None
+
+    length_in_domain: Optional[bool] = (
+        (min_aa <= length_aa <= max_aa) if (min_aa is not None and max_aa is not None) else None
+    )
+
+    if not ml_enabled:
+        return MLApplicabilityReport(
+            model_exists=True,
+            model_message=disk.message,
+            supported_hosts=supported_hosts,
+            host=host,
+            host_supported=host_supported,
+            protein_length_aa=length_aa,
+            domain_min_aa=min_aa,
+            domain_max_aa=max_aa,
+            length_in_domain=length_in_domain,
+            will_execute=False,
+            will_affect_ranking=False,
+            action="skip",
+            reason="ML scoring disabled in optimization settings.",
+        )
+
+    if not host_supported:
+        return MLApplicabilityReport(
+            model_exists=True,
+            model_message=disk.message,
+            supported_hosts=supported_hosts,
+            host=host,
+            host_supported=False,
+            protein_length_aa=length_aa,
+            domain_min_aa=min_aa,
+            domain_max_aa=max_aa,
+            length_in_domain=length_in_domain,
+            will_execute=False,
+            will_affect_ranking=False,
+            action="skip",
+            reason=f"Host {host!r} is outside the ML model's trained hosts {list(supported_hosts)}.",
+        )
+
+    if length_in_domain is False and not allow_out_of_domain:
+        return MLApplicabilityReport(
+            model_exists=True,
+            model_message=disk.message,
+            supported_hosts=supported_hosts,
+            host=host,
+            host_supported=True,
+            protein_length_aa=length_aa,
+            domain_min_aa=min_aa,
+            domain_max_aa=max_aa,
+            length_in_domain=False,
+            will_execute=True,
+            will_affect_ranking=False,
+            action="execute_raw_only_out_of_domain",
+            reason=(
+                f"Protein length ({length_aa} aa) is outside the ML training domain [{min_aa}, {max_aa}] aa: "
+                "ML will compute `ml_score_raw` for inspection, but `ml_score` will be excluded from ranking unless out-of-domain override is enabled."
+            ),
+        )
+
+    if length_in_domain is False and allow_out_of_domain:
+        return MLApplicabilityReport(
+            model_exists=True,
+            model_message=disk.message,
+            supported_hosts=supported_hosts,
+            host=host,
+            host_supported=True,
+            protein_length_aa=length_aa,
+            domain_min_aa=min_aa,
+            domain_max_aa=max_aa,
+            length_in_domain=False,
+            will_execute=True,
+            will_affect_ranking=True,
+            action="execute",
+            reason=(
+                f"Protein length ({length_aa} aa) is outside the ML training domain [{min_aa}, {max_aa}] aa, "
+                "and out-of-domain override is enabled: ML will score candidates and include `ml_score` in ranking with warnings."
+            ),
+        )
+
+    return MLApplicabilityReport(
+        model_exists=True,
+        model_message=disk.message,
+        supported_hosts=supported_hosts,
+        host=host,
+        host_supported=True,
+        protein_length_aa=length_aa,
+        domain_min_aa=min_aa,
+        domain_max_aa=max_aa,
+        length_in_domain=length_in_domain,
+        will_execute=True,
+        will_affect_ranking=True,
+        action="execute",
+        reason=f"ML will execute and contribute `ml_score` to ranking (host supported; {length_aa} aa inside [{min_aa}, {max_aa}] aa domain).",
     )
 
 

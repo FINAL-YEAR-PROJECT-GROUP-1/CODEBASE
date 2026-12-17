@@ -99,9 +99,9 @@ def test_nothing_saved_at_all(tmp_path):
         mv.load_model(tmp_path / "x.joblib", tmp_path / "x.json")
 
 
-def test_the_default_models_folder_has_no_model_yet():
-    if mv.DEFAULT_MODEL_PATH.exists():
-        pytest.skip("a model has been trained into models/")
+def test_the_default_models_folder_has_no_model_yet(tmp_path, monkeypatch):
+    monkeypatch.setattr(mv, "DEFAULT_MODEL_PATH", tmp_path / "missing.joblib")
+    monkeypatch.setattr(mv, "DEFAULT_METADATA_PATH", tmp_path / "missing.json")
     with pytest.raises(mv.ModelNotFoundError):
         mv.load_model()
 
@@ -343,3 +343,30 @@ def test_missing_nan_and_host_columns_do_not_count_as_out_of_range():
     feats["host_escherichia_coli_k_12"] = 7.0  # host columns are checked through the host rule instead
     del feats["length_nt"]
     assert mv.check_domain(meta, HOST, feats).in_domain
+
+
+def test_metadata_contains_no_personal_absolute_paths_and_resolves_cleanly(tmp_path):
+    from pathlib import Path
+    from tests.ml_testdata import make_rows
+
+    # Newly generated metadata never writes personal home directory prefixes like /Users/ or /home/
+    rows = make_rows(n_groups=16)
+    data_csv = tmp_path / "train.csv"
+    rows.to_csv(data_csv, index=False)
+    from ml.train_model import TrainingSettings, train
+
+    out = train(TrainingSettings(data_path=data_csv, models_dir=tmp_path / "m"))
+    raw_text = out.metadata_path.read_text(encoding="utf-8")
+    assert "/Users/" not in raw_text and "/home/" not in raw_text
+    assert not Path(mv.load_metadata(out.metadata_path).dataset["path"]).is_absolute()
+
+    # Checked-in models/model_metadata.json (when present) has project-relative dataset path and intact metrics/hashes
+    if mv.DEFAULT_METADATA_PATH.is_file():
+        checked = mv.DEFAULT_METADATA_PATH.read_text(encoding="utf-8")
+        assert "/Users/" not in checked and "/home/" not in checked
+        meta = mv.load_metadata()
+        assert meta.dataset["path"] == "data/ml_training_data.csv"
+        resolved = mv.resolve_project_path(meta.dataset["path"])
+        assert resolved == (mv.PROJECT_ROOT / "data" / "ml_training_data.csv").resolve()
+        # Legacy personal path fallback also resolves inside PROJECT_ROOT cleanly
+        assert mv.resolve_project_path("/Users/example/work/MOCOUDPSGD/data/ml_training_data.csv") == resolved

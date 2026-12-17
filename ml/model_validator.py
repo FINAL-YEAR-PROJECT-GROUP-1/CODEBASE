@@ -37,10 +37,43 @@ from ml.feature_extractor import FeatureError, FeatureExtractor, FeatureSchema
 METADATA_VERSION = 1
 MODEL_FILENAME = "codon_ml_model.joblib"
 METADATA_FILENAME = "model_metadata.json"
-DEFAULT_MODELS_DIR = Path(__file__).resolve().parents[1] / "models"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
 DEFAULT_MODEL_PATH = DEFAULT_MODELS_DIR / MODEL_FILENAME
 DEFAULT_METADATA_PATH = DEFAULT_MODELS_DIR / METADATA_FILENAME
 DEFAULT_MIN_RECORDS_PER_HOST = 10
+
+
+def to_project_relative_path(path: Union[str, Path], project_root: Path = PROJECT_ROOT) -> str:
+    """Convert paths inside the project root to portable POSIX relative strings; strip external home prefixes."""
+    raw = str(path).strip()
+    if not raw:
+        return ""
+    p = Path(raw)
+    if not p.is_absolute():
+        return p.as_posix()
+    root_resolved = project_root.resolve()
+    try:
+        resolved = p.resolve()
+        if resolved.is_relative_to(root_resolved):
+            return resolved.relative_to(root_resolved).as_posix()
+    except OSError:
+        pass
+    return p.name
+
+
+def resolve_project_path(raw_path: Union[str, Path], project_root: Path = PROJECT_ROOT) -> Path:
+    """Resolve relative or legacy personal paths safely against `project_root`."""
+    p = Path(str(raw_path).strip())
+    if not p.is_absolute():
+        return (project_root / p).resolve()
+    if p.exists():
+        return p
+    if project_root.name in p.parts:
+        idx = p.parts.index(project_root.name)
+        rel = Path(*p.parts[idx + 1:])
+        return (project_root / rel).resolve()
+    return p
 
 _REQUIRED_KEYS = (
     "metadata_version", "model_version", "model_type", "model_file", "model_sha256", "created_utc",
@@ -236,6 +269,9 @@ def next_model_version(previous: Optional[ModelMetadata]) -> str:
 def write_metadata(metadata: ModelMetadata, path: Union[str, Path]) -> Path:
     """Validate and write the metadata atomically (temporary file, then replace)."""
     data = _finite_or_none(metadata.to_dict())
+    ds = data.get("dataset") if isinstance(data, dict) else None
+    if isinstance(ds, dict) and isinstance(ds.get("path"), str) and ds["path"].strip():
+        ds["path"] = to_project_relative_path(ds["path"])
     problems = validate_metadata_dict(data)
     if problems:
         raise ModelValidationError("refusing to write invalid model metadata: " + "; ".join(problems))

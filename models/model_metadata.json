@@ -6,7 +6,7 @@
   "model_sha256": "643b941ca4099fa9aa129c81aa52d974dd8ebfb195e5433401b0d2846a0a7240",
   "created_utc": "2026-12-14T16:10:08+00:00",
   "dataset": {
-    "path": "/Users/souvik/Desktop/MY_CODES/Projects/FYP/MOCOUDPSGD/data/ml_training_data.csv",
+    "path": "data/ml_training_data.csv",
     "sha256": "f20bb58f3cc2862c464e40ea86b13867ed458d85958af2ee0f672f317a31af07",
     "version": "sha256-f20bb58f3cc2",
     "sources": [

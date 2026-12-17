@@ -433,7 +433,9 @@ def train(settings: Optional[TrainingSettings] = None) -> TrainingOutcome:
         model_sha256="0" * 64,
         created_utc=created,
         dataset={
-            "path": str(data_path), "sha256": sha, "version": s.dataset_version or f"sha256-{sha[:12]}",
+            "path": mv.to_project_relative_path(data_path, PROJECT_ROOT),
+            "sha256": sha,
+            "version": s.dataset_version or f"sha256-{sha[:12]}",
             "sources": sorted(set(cleaned["source"])),
             "references": sorted({r for r in cleaned.get("reference", pd.Series(dtype=str)) if r}),
             "n_records_raw": report.n_raw, "n_records_used": report.n_kept, "cleaning": report.to_dict(),

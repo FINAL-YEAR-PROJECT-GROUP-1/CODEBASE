@@ -18,12 +18,29 @@ from core.codon_mapper import translate
 from core.csv_schemas import validate_csv
 from core.validator import validate_protein
 
+BOEL_2016_FILENAME = "41586_2016_BFnature16509_MOESM292_ESM.xlsx"
 BOEL_2016_ESM_URL = (
     "https://static-content.springer.com/esm/art%3A10.1038%2Fnature16509/"
-    "MediaObjects/41586_2016_BFnature16509_MOESM292_ESM.xlsx"
+    f"MediaObjects/{BOEL_2016_FILENAME}"
 )
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / ".cache"
 DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "ml_training_data.csv"
+
+
+class DatasetDownloadError(RuntimeError):
+    """Raised when downloading the published experimental dataset fails."""
+
+
+def manual_dataset_instructions(target_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, str]:
+    """Return URL, filename, target path, and manual installation instructions."""
+    target_file = target_dir / BOEL_2016_FILENAME
+    return {
+        "url": BOEL_2016_ESM_URL,
+        "filename": BOEL_2016_FILENAME,
+        "target_path": str(target_file),
+        "cli_command": f".venv/bin/python -m ml.prepare_dataset --xlsx /path/to/{BOEL_2016_FILENAME}",
+    }
 
 
 def prepare_boel2016(
@@ -33,11 +50,28 @@ def prepare_boel2016(
 ) -> Path:
     """Convert Boel et al. (2016) E6348 supplementary Excel sheet into `ml_training_data.csv`."""
     if xlsx_path is None:
-        cache_dir = download_dir or (PROJECT_ROOT / "data" / ".cache")
+        cache_dir = download_dir or DEFAULT_CACHE_DIR
         cache_dir.mkdir(parents=True, exist_ok=True)
-        xlsx_path = cache_dir / "41586_2016_BFnature16509_MOESM292_ESM.xlsx"
+        xlsx_path = cache_dir / BOEL_2016_FILENAME
         if not xlsx_path.is_file():
-            urllib.request.urlretrieve(BOEL_2016_ESM_URL, xlsx_path)
+            try:
+                urllib.request.urlretrieve(BOEL_2016_ESM_URL, xlsx_path)
+            except Exception as exc:
+                if xlsx_path.exists():
+                    xlsx_path.unlink(missing_ok=True)
+                info = manual_dataset_instructions(cache_dir)
+                raise DatasetDownloadError(
+                    f"Failed to download Boel et al. (2016) dataset ({type(exc).__name__}: {exc}).\n"
+                    f"Manual download URL: {info['url']}\n"
+                    f"Expected filename: {info['filename']}\n"
+                    f"Save to: {info['target_path']} OR run: {info['cli_command']}"
+                ) from exc
+    elif not Path(xlsx_path).is_file():
+        info = manual_dataset_instructions()
+        raise FileNotFoundError(
+            f"Expected dataset file not found at {xlsx_path}. Download {info['filename']} from {info['url']} "
+            f"and place it at {info['target_path']}."
+        )
 
     raw = pd.read_excel(xlsx_path, sheet_name="E6348.csv")
     rows: list[dict[str, object]] = []

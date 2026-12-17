@@ -53,9 +53,9 @@ def test_load_scorer_reports_a_missing_model_instead_of_raising(tmp_path):
     assert "not found" in status.message and "optimizer works without it" in status.message
 
 
-def test_the_default_models_folder_without_a_model_is_handled():
-    if mv.DEFAULT_MODEL_PATH.exists():
-        pytest.skip("a model has been trained into models/")
+def test_the_default_models_folder_without_a_model_is_handled(tmp_path, monkeypatch):
+    monkeypatch.setattr(mv, "DEFAULT_MODEL_PATH", tmp_path / "missing.joblib")
+    monkeypatch.setattr(mv, "DEFAULT_METADATA_PATH", tmp_path / "missing.json")
     scorer, status = load_scorer(make_extractor())
     assert scorer is None and not status.available
     assert not model_status().available
@@ -289,3 +289,34 @@ def test_random_forest_scorer_populates_tree_disagreement_confidence(tmp_path):
     assert pred.confidence is not None and 0.0 < pred.confidence <= 1.0
     assert c.scores["ml_std"] == pytest.approx(pred.std)
     assert c.scores["ml_confidence"] == pytest.approx(pred.confidence)
+
+
+def test_check_ml_applicability_reports_missing_host_domain_and_reasons(tmp_path):
+    from ml.ml_scorer import check_ml_applicability
+
+    # Missing model
+    missing = check_ml_applicability(
+        "MKTAYIAKQR", HOST, model_path=tmp_path / "missing.joblib", metadata_path=tmp_path / "missing.json"
+    )
+    assert not missing.model_exists and not missing.will_execute and missing.action == "skip"
+    assert missing.reason
+
+    # Against real models/ if present, verify domain [57, 940] aa, unsupported host, and override behavior
+    if mv.DEFAULT_MODEL_PATH.is_file() and mv.DEFAULT_METADATA_PATH.is_file():
+        short_rep = check_ml_applicability(10, "Escherichia coli K-12")
+        assert short_rep.model_exists and short_rep.host_supported
+        assert short_rep.domain_min_aa == 57 and short_rep.domain_max_aa == 940
+        assert short_rep.length_in_domain is False
+        assert short_rep.will_execute is True and short_rep.will_affect_ranking is False
+        assert short_rep.action == "execute_raw_only_out_of_domain"
+        assert "[57, 940]" in short_rep.reason
+
+        in_dom = check_ml_applicability(238, "Escherichia coli K-12")
+        assert in_dom.length_in_domain is True and in_dom.will_affect_ranking is True and in_dom.action == "execute"
+
+        unsup = check_ml_applicability(238, "Saccharomyces cerevisiae")
+        assert unsup.host_supported is False and unsup.will_execute is False and unsup.action == "skip"
+        assert "Saccharomyces cerevisiae" in unsup.reason
+
+        disabled = check_ml_applicability(238, "Escherichia coli K-12", ml_enabled=False)
+        assert disabled.will_execute is False and disabled.action == "skip"

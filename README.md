@@ -1,8 +1,12 @@
 # MOCOUDPSGD v2.0
 
+[![Tests](https://github.com/FINAL-YEAR-PROJECT-GROUP-1/CODEBASE/actions/workflows/tests.yml/badge.svg)](https://github.com/FINAL-YEAR-PROJECT-GROUP-1/CODEBASE/actions/workflows/tests.yml)
+
 **Multi-Objective Codon Optimization Using Dynamic Programming and Machine Learning for Synthetic Gene Design**
 
-MOCOUDPSGD designs synonymous DNA coding sequences for a target protein and host organism by combining exact/bounded multi-objective dynamic programming (DP), Aho-Corasick forbidden-motif filtering, global and sliding-window GC constraints, ViennaRNA secondary-structure folding (including an in-DP 5' mRNA folding objective), optional Random Forest expression scoring, reproducible JSON run history, benchmarking, and an interactive Streamlit + Plotly web application.
+MOCOUDPSGD designs synonymous DNA coding sequences for a target protein and host organism by combining exact/bounded multi-objective dynamic programming (DP), Aho-Corasick forbidden-motif filtering, global and sliding-window GC constraints, ViennaRNA secondary-structure folding (with in-DP 5' mRNA folding, optional 5' upstream leader, and parallel/cached full folding), optional Random Forest expression scoring, dual-host optimization, batch processing, reproducible JSON run verification, benchmarking, and an interactive 9-section Streamlit + Plotly web application.
+
+See [LIMITATIONS.md](LIMITATIONS.md) for the complete scientific scope, ML domain bounds, and biological assumptions.
 
 ---
 
@@ -38,8 +42,9 @@ Protein Sequence (raw / FASTA)
     • CSV (full precision, formula-safe), FASTA (validated sequences), JSON run record
 ```
 
-- **Multi-Host Support**: *Escherichia coli* K-12 (`data/codon_usage.csv`, Kazusa ID `316407`) and *Saccharomyces cerevisiae* (`data/hosts/saccharomyces_cerevisiae.csv`, Kazusa ID `4932`), loaded via `load_project_hosts()`.
-- **8-Section Interactive UI (`app.py`)**: Dashboard, Optimize (Input & Settings), Optimization Results, Candidate Comparison (Plotly Pareto & trade-off plots), ML Status, Benchmarking, History (with run diffing), and Export (FASTA / CSV / JSON / Benchmark CSV).
+- **Multi-Host & Dual-Host Objective Support**: *Escherichia coli* K-12 (`data/codon_usage.csv`, Kazusa ID `316407`) and *Saccharomyces cerevisiae* (`data/hosts/saccharomyces_cerevisiae.csv`, Kazusa ID `4932`), loaded via `load_project_hosts()`, with optional `second_host` (`log_score_host2`) optimization.
+- **Optimization Presets & Safety Guards**: Length-suggested `Exact` (`<=25` aa uncapped), `Balanced`, and `Fast` presets; nucleotide-like DNA/RNA input rejection with explicit UI override confirmation; and configurable `max_protein_length` (`1500` aa default) with runtime estimation.
+- **9-Section Interactive UI (`app.py`)**: Dashboard (with `LIMITATIONS.md` panel), Optimize (Input & Settings, presets, 5' leader, pre-run ML applicability), Batch Optimization, Optimization Results, Candidate Comparison (Plotly Pareto & Host-1 vs Host-2 plots), ML Status, Benchmarking, History (with diffing & **Reproduce This Run**), and Export (FASTA / CSV / JSON / Benchmark CSV).
 
 ---
 
@@ -60,23 +65,26 @@ Protein Sequence (raw / FASTA)
 | `core/candidate_manager.py` | Deduplication, crowding-distance pool management, and diversity filtering (`codon_distance`). | Implemented & tested |
 | `core/sequence_evaluator.py` | Independent post-DP hard-constraint & translation verification (hard constraints never overridden by ML). | Implemented & tested |
 | `core/csv_schemas.py` | Schema definitions and validation for all project CSV files. | Implemented & tested |
-| `services/pipeline.py` | Unified end-to-end `run_pipeline(protein, host, settings)` coordinating all stages and timings. | Implemented & tested |
-| `services/rna_structure.py` | ViennaRNA (`RNA.fold`) wrapper: DNA→RNA transcription, MFE, MFE/nt, dot-bracket, 5' MFE & paired fraction, ensemble metrics. | Implemented & tested |
-| `services/ranking.py` | Final Pareto ranking, optional weighted preference ordering, diversity filtering, and approximation disclosure. | Implemented & tested |
-| `services/exporter.py` | Full-precision CSV export (formula-injection safe), validated FASTA export, and sequence block formatting. | Implemented & tested |
-| `services/history.py` | JSON run history persistence under `results/` with versions, settings, search stats, candidates, and `compare_runs()`. | Implemented & tested |
+| `services/pipeline.py` | Unified `run_pipeline()`, optimization presets (`Exact`, `Balanced`, `Fast`), `estimate_runtime()`, and dual-host coordination. | Implemented & tested |
+| `services/batch.py` | Batch CSV (`input_sequences` schema) & multi-FASTA optimization with independent failure handling and combined CSV export. | Implemented & tested |
+| `services/rna_structure.py` | Parallel + cached ViennaRNA wrapper supporting `five_prime_leader`, `five_prime_mfe`, `top_n`, and progress callbacks. | Implemented & tested |
+| `services/ranking.py` | Final Pareto ranking, optional weighted preference ordering, exact vs bounded disclosure, and diversity filtering. | Implemented & tested |
+| `services/exporter.py` | Full-precision CSV export (including `five_prime_mfe`, `dp_five_prime_mfe`, second-host metrics), validated FASTA export, block formatting. | Implemented & tested |
+| `services/history.py` | Portable JSON run persistence under `results/` (versions, git commit, SHA-256 hashes), `compare_runs()`, and `reproduce_run()`. | Implemented & tested |
 | `services/benchmark.py` | Greedy vs Exhaustive vs DP benchmark (runtime, `tracemalloc` peak memory, states explored/pruned, exactness check, Plotly charts). | Implemented & tested |
 | `ml/feature_extractor.py` | Shared train/inference feature pipeline (basic, GC/GC3, usage, host one-hot, 64 codon frequencies, optional RNA & codon-pair). | Implemented & tested |
-| `ml/prepare_dataset.py` | Downloads and validates Boël et al. (2016) `E6348` *E. coli* expression data into `data/ml_training_data.csv`. | Implemented & verified |
+| `ml/prepare_dataset.py` | Downloads and validates Boël et al. (2016) `E6348` *E. coli* expression data with manual fallback instructions on failure. | Implemented & tested |
 | `ml/train_model.py` | Grouped, leakage-free CV & hold-out training (`RandomForestRegressor`, `GradientBoostingRegressor`, `HistGradientBoostingRegressor`). | Implemented & tested |
-| `ml/model_validator.py` | SHA-256 verified model loading, feature schema matching, and training-domain checks. | Implemented & tested |
-| `ml/ml_scorer.py` | Post-DP sequence scoring with Random Forest tree-disagreement confidence (`ml_std`, `ml_confidence`) & graceful degradation. | Implemented & tested |
+| `ml/model_validator.py` | SHA-256 verified model loading, feature schema matching, portable relative path helpers, and training-domain checks. | Implemented & tested |
+| `ml/ml_scorer.py` | Post-DP ML scoring, pre-run `check_ml_applicability()`, Random Forest confidence (`ml_std`, `ml_confidence`), & graceful degradation. | Implemented & tested |
+| `LIMITATIONS.md` | Centralized scientific scope, bounded search disclosure, 5' RNA/leader assumptions, ML R²/domain bounds, and runtime limits. | Documented & linked |
+| `.github/workflows/tests.yml` | GitHub Actions CI running `pytest -q` on Python 3.11 and 3.12 with zero large-model download requirement. | Configured |
 | `data/` | *E. coli* K-12 (`codon_usage.csv`), *S. cerevisiae* (`hosts/saccharomyces_cerevisiae.csv`), motifs, sample inputs, ML dataset. | Populated locally |
-| `models/` | Trained model (`codon_ml_model.joblib`, gitignored due to 68 MB size) and `model_metadata.json`. | Trained locally |
+| `models/` | Trained model (`codon_ml_model.joblib`, gitignored due to 68 MB size) and portable `model_metadata.json`. | Trained locally |
 | `results/` | Reproducible run JSONs, demo CSV/FASTA exports, and `benchmark_results.csv`. | Populated on run |
-| `tests/` | Pytest suite (`682 passed, 5 skipped` when real ML data/model exist on disk). | Verified |
+| `tests/` | Pytest suite (`704 passed, 0 failed, 0 skipped` across 29 test modules). | Verified |
 
-See [DEVELOPMENT_CHECKLIST.md](DEVELOPMENT_CHECKLIST.md) for the full requirement traceability matrix and [COMPLETION_REPORT.md](COMPLETION_REPORT.md) for the implementation report.
+See [DEVELOPMENT_CHECKLIST.md](DEVELOPMENT_CHECKLIST.md) for the full requirement traceability matrix, [COMPLETION_REPORT.md](COMPLETION_REPORT.md) for the engineering summary, and [LIMITATIONS.md](LIMITATIONS.md) for documented scientific constraints.
 
 ---
 
@@ -188,7 +196,9 @@ streamlit run app.py
 
 ## 7. Limitations
 
-1. **In-silico design only**: No wet-lab expression assays have been performed on generated candidates; sequences are never claimed to be "proven" to express better.
-2. **Bounded approximate search on long proteins**: `archive_limit` and `five_prime_prefix_limit` bound memory/runtime for longer proteins, making the returned Pareto front approximate relative to the full exponential sequence space.
-3. **ML applicability**: The trained ML model supports *Escherichia coli* K-12 only (`171–3000` nt training range); short peptides (e.g., `MKTAYIAKQR`, 30 nt) and *S. cerevisiae* are flagged out-of-domain, and biological validation remains incomplete.
-4. **Nested RNA folding only**: ViennaRNA `RNA.fold` evaluates standard nested MFE secondary structures without pseudoknots.
+See [LIMITATIONS.md](LIMITATIONS.md) for the full scientific and technical disclosure. Key points:
+
+1. **In-silico design only**: No wet-lab expression assays have been performed on generated candidates; sequences are never claimed to be experimentally validated.
+2. **Bounded approximate search on long proteins**: `Balanced` and `Fast` presets cap DP archives and prefix states; results are explicitly flagged approximate when truncated, while `Exact` is limited to `<= 25` aa.
+3. **ML applicability**: The trained ML model supports *Escherichia coli* K-12 only (`57–940` codons / `171–2820` nt training domain, held-out $R^2 \approx 0.11$); short peptides (`MKTAYIAKQR`) and *S. cerevisiae* are flagged out-of-domain and skipped before execution (`check_ml_applicability()`).
+4. **Nested RNA folding only**: ViennaRNA `RNA.fold` evaluates thermodynamic nested MFE over `(five_prime_leader + coding[0:five_prime_nt])` and coding RNA without pseudoknots or co-transcriptional kinetics.

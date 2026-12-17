@@ -1,7 +1,7 @@
 # Development Checklist & Traceability Matrix
 
-Items use IDs **F** (functional), **M** (machine learning), and **N** (non-functional).
-Latest test suite run: **682 passed, 0 failed, 5 skipped** (`python -m pytest -rs -q`; the 5 skipped tests are explicit empty-template / missing-model checks that skip when real Boël 2016 data and a trained model are present on disk, while equivalent temp-file tests verify those paths).
+Items use IDs **F** (functional), **M** (machine learning), **N** (non-functional), and **V2** (MOCOUDPSGD v2.0 engineering upgrades I-01 through I-13).
+Latest test suite run: **704 passed, 0 failed, 0 skipped** (`./run.sh test` / `pytest -q`, with isolated `tmp_path` mocks ensuring empty-template and missing-model checks run unconditionally locally and in CI).
 
 ---
 
@@ -65,10 +65,30 @@ Latest test suite run: **682 passed, 0 failed, 5 skipped** (`python -m pytest -r
 | N01 | Core DP independent of ML (`core/` never imports `ml/`) | `core/` | `tests/test_ml_scorer.py` | Implemented & Tested |
 | N02 | No fake biological labels; mocks confined to `tests/` | `data/`, `ml/prepare_dataset.py` | `tests/test_ml.py`, `tests/test_csv_schemas.py` | Implemented & Tested |
 | N03 | Modular layered architecture (`core/`, `services/`, `ml/`, `app.py`) | all | `tests/test_pipeline.py`, `tests/test_app_smoke.py` | Implemented & Tested |
-| N04 | Comprehensive pytest coverage | `tests/` | All 28 test modules | Implemented & Verified (`682 passed`) |
+| N04 | Comprehensive pytest coverage | `tests/` | All 29 test modules | Implemented & Verified (`704 passed, 0 skipped`) |
 | N05 | Dependencies declared and installed (`ViennaRNA`, `streamlit`, `plotly`, etc.) | `requirements.txt` | `tests/test_rna_structure.py`, `tests/test_app_smoke.py` | Implemented & Verified |
-| N06 | Reproducibility metadata & JSON run history | `services/history.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| N06 | Reproducibility metadata, JSON run history & `reproduce_run()` | `services/history.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
 | N07 | Runtime & `tracemalloc` peak memory measurement | `services/benchmark.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
 | N08 | Clear status, warnings, approximation flags, and errors | `core/`, `services/`, `ml/`, `app.py` | `tests/test_pipeline.py`, `tests/test_ranking.py` | Implemented & Tested |
-| N09 | Consistent documentation & traceability | `README.md`, `DEVELOPMENT_CHECKLIST.md`, `data/README.md` | Manual audit | Complete |
+| N09 | Consistent documentation, limitations disclosure & traceability | `README.md`, `DEVELOPMENT_CHECKLIST.md`, `LIMITATIONS.md`, `COMPLETION_REPORT.md` | Manual + automated link checks | Complete |
 | N10 | Safe CSV formula handling & FASTA upload size limits | `services/exporter.py`, `app.py`, `core/validator.py` | `tests/test_exporter.py` | Implemented & Tested |
+
+---
+
+## MOCOUDPSGD v2.0 Engineering Issues (I-01 to I-13)
+
+| ID | Issue | Implementation File(s) | Test File(s) | Status |
+|---|---|---|---|---|
+| I-01 | Export `five_prime_mfe` and `dp_five_prime_mfe` in CSV with full precision | `services/exporter.py` | `tests/test_exporter.py` | Implemented & Tested |
+| I-02 | Optional second-host (`second_host`, `log_score_host2`) dual-objective optimization | `core/dp_optimizer.py`, `core/backtracking.py`, `core/candidate_manager.py`, `services/ranking.py`, `services/pipeline.py`, `services/exporter.py`, `app.py` | `tests/test_dp_optimizer.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| I-03 | `Exact`, `Balanced`, `Fast` presets, auto-suggestion, exact vs bounded disclosure | `services/pipeline.py`, `services/ranking.py`, `app.py` | `tests/test_pipeline.py`, `tests/test_ranking.py` | Implemented & Tested |
+| I-04 | Parallel (`ProcessPoolExecutor`) + cached ViennaRNA folding, `rna_top_n`, progress callback | `services/rna_structure.py`, `core/sequence_evaluator.py`, `services/pipeline.py`, `app.py` | `tests/test_rna_structure.py` | Implemented & Tested (5.27x speedup on 238-aa GFP) |
+| I-05 | Optional upstream 5' leader sequence (`five_prime_leader`, `<=60` nt ACGT) | `services/rna_structure.py`, `core/dp_optimizer.py`, `services/pipeline.py`, `services/history.py`, `app.py` | `tests/test_rna_structure.py`, `tests/test_pipeline.py` | Implemented & Tested |
+| I-06 | Reject ambiguous nucleotide-only input by default with confirmation override | `core/validator.py`, `services/pipeline.py`, `app.py` | `tests/test_validator.py`, `tests/test_app_smoke.py` | Implemented & Tested |
+| I-07 | Configurable `max_protein_length` (`1500` aa default) & calibrated `estimate_runtime()` | `core/validator.py`, `services/pipeline.py`, `app.py` | `tests/test_pipeline.py` | Implemented & Tested |
+| I-08 | Batch optimization service (`input_sequences` CSV & multi-FASTA) + UI + combined CSV | `services/batch.py`, `app.py` | `tests/test_batch.py`, `tests/test_app_smoke.py` | Implemented & Tested |
+| I-09 | Pre-run `check_ml_applicability()` & resilient dataset download instructions | `ml/ml_scorer.py`, `ml/prepare_dataset.py`, `app.py` | `tests/test_ml_scorer.py`, `tests/test_ml.py` | Implemented & Tested |
+| I-10 | Project-relative paths in `model_metadata.json` & run metadata (no `/Users/` paths) | `ml/model_validator.py`, `ml/train_model.py`, `models/model_metadata.json`, `services/pipeline.py`, `services/history.py` | `tests/test_model_validator.py` | Implemented & Tested |
+| I-11 | Deterministic DP + full environment/SHA-256 history + `reproduce_run()` + History button | `core/dp_optimizer.py`, `services/history.py`, `services/pipeline.py`, `app.py` | `tests/test_history_and_benchmark.py` | Implemented & Tested |
+| I-12 | Automated GitHub Actions CI (`tests.yml`) & elimination of environment skips | `.github/workflows/tests.yml`, `tests/test_csv_schemas.py`, `tests/test_ml.py`, `tests/test_ml_scorer.py`, `tests/test_model_validator.py`, `README.md` | Full suite (`704 passed, 0 skipped`) | Implemented & Tested |
+| I-13 | Centralized `LIMITATIONS.md` linked from README and Streamlit Dashboard | `LIMITATIONS.md`, `README.md`, `app.py` | Verified on Dashboard & docs | Documented & Linked |

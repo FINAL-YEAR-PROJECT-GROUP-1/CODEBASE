@@ -278,3 +278,95 @@ def test_real_ensemble_metrics_are_consistent(real):
 def test_real_status(real):
     s = get_status()
     assert s.available and s.version
+
+
+def test_parallel_and_serial_rna_folding_match_numerically_on_gfp(real):
+    from core.candidate_manager import CandidateManager
+    from core.codon_usage import load_codon_usage
+    from core.dp_optimizer import DPSettings, optimize
+    from core.motif_detector import MotifDetector, load_motifs
+    from services.rna_structure import clear_fold_cache
+
+    gfp_238 = (
+        "MSKGEELFTGVVPILVELDGDVNGHKFSVSGEGEGDATYGKLTLKFICTTGKLPVPWPTLVTTLTYGVQCFSRYPDHM"
+        "KQHDFFKSAMPEGYVQERTIFFKDDGNYKTRAEVKFEGDTLVNRIELKGIDFKEDGNILGHKLEYNYNSHNVYIMADK"
+        "QKNGIKVNFKIRHNIEDGSVQLADHYQQNTPIGDGPVLLPDNHYLSTQSALSKDPNEKRDHMVLLEFVTAAGITLGMDELYK"
+    )
+    assert len(gfp_238) == 238
+    usage = load_codon_usage("data/codon_usage.csv", host="Escherichia coli K-12")
+    detector = MotifDetector(load_motifs("data/undesirable_motifs.csv"))
+    dp = optimize(
+        gfp_238,
+        usage,
+        detector,
+        DPSettings(gc_min=45.0, gc_max=60.0, archive_limit=10, objectives=("log_score", "rare_codons")),
+    )
+    assert dp.ok
+    mgr = CandidateManager(gfp_238, pool_limit=12)
+    mgr.add_labels(dp.labels)
+    serial_cands = mgr.select()
+    parallel_cands = [
+        Candidate(c.id, c.dna, c.protein, c.gc_count, c.gc_percent, c.log_score, c.rare_codons)
+        for c in serial_cands
+    ]
+    progress_calls = []
+
+    clear_fold_cache()
+    s_stat = annotate_candidates(
+        serial_cands,
+        RNASettings(parallel=False, mfe_per_nt_min=-0.5, mfe_per_nt_max=-0.1),
+        progress_callback=lambda done, total: progress_calls.append((done, total)),
+    )
+    assert progress_calls and progress_calls[-1] == (len(serial_cands), len(serial_cands))
+
+    clear_fold_cache()
+    p_stat = annotate_candidates(
+        parallel_cands,
+        RNASettings(parallel=True, max_workers=2, mfe_per_nt_min=-0.5, mfe_per_nt_max=-0.1),
+    )
+    assert s_stat.available and p_stat.available
+    for cs, cp in zip(serial_cands, parallel_cands):
+        assert cs.scores["mfe"] == pytest.approx(cp.scores["mfe"], abs=1e-12)
+        assert cs.scores["five_prime_mfe"] == pytest.approx(cp.scores["five_prime_mfe"], abs=1e-12)
+        assert cs.scores["paired_fraction"] == pytest.approx(cp.scores["paired_fraction"], abs=1e-12)
+        assert cs.scores["five_prime_paired_fraction"] == pytest.approx(
+            cp.scores["five_prime_paired_fraction"], abs=1e-12
+        )
+        assert cs.scores["rna_suitability"] == pytest.approx(cp.scores["rna_suitability"], abs=1e-12)
+        assert cs.flags["rna_structure"] == cp.flags["rna_structure"]
+
+
+def test_top_n_and_pool_failure_serial_fallback(real, monkeypatch):
+    from services import rna_structure as rs
+
+    cands = [cand("GGGGAAAACCCC"), cand("GGGGGGAAAACCCCCC"), cand("AAAAAAAAAAAA"), cand("GGGGAAAACCCCTTTT")]
+    rs.clear_fold_cache()
+
+    def _broken_pool(*args, **kwargs):
+        raise PermissionError("process pool disabled")
+
+    monkeypatch.setattr(rs, "ProcessPoolExecutor", _broken_pool)
+    status = annotate_candidates(cands, RNASettings(parallel=True, top_n=2))
+    assert status.available
+    assert "mfe" in cands[0].scores and "mfe" in cands[1].scores
+    assert "mfe" not in cands[2].scores and cands[2].flags.get("rna_skipped_top_n") is True
+
+
+def test_five_prime_leader_validation_and_folding(real):
+    from services.rna_structure import five_prime_mfe, validate_five_prime_leader
+
+    assert validate_five_prime_leader("") == ""
+    assert validate_five_prime_leader(" acgt ") == "ACGT"
+    with pytest.raises(ValueError, match="A, C, G, and T only"):
+        validate_five_prime_leader("AUGC")
+    with pytest.raises(ValueError, match="A, C, G, and T only"):
+        RNASettings(five_prime_leader="ACGTN")
+    with pytest.raises(ValueError, match="exceeds maximum 60"):
+        validate_five_prime_leader("A" * 61)
+
+    coding = "CCCCCCCCGGGGGGGGAAAATTTT"
+    base_mfe = five_prime_mfe(coding, 12)
+    assert base_mfe == five_prime_mfe(coding, 12, "")
+    # Upstream 'GGGG' pairs with opening 'CCCC' in coding[0:12], forming a strong hairpin compared to leaderless coding.
+    leader_mfe = five_prime_mfe(coding, 12, "GGGGGGGG")
+    assert leader_mfe is not None and base_mfe is not None and leader_mfe < base_mfe

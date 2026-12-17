@@ -82,7 +82,8 @@ def test_csv_has_the_documented_columns_in_a_fixed_order(everything, tmp_path):
     header = next(csv.reader(open(tmp_path / "c.csv", encoding="utf-8")))
     assert tuple(header) == CSV_COLUMN_NAMES and header[0] == "candidate_id" and header[-1] == "dna_sequence"
     for needed in ("rank", "pareto_front", "pareto_rank", "valid", "failed_constraints", "ml_score", "usage_suitability",
-                   "gc_percent", "rna_mfe", "rna_structure", "host", "genetic_code_table", "protein_sequence"):
+                   "gc_percent", "rna_mfe", "five_prime_mfe", "dp_five_prime_mfe", "rna_structure", "host",
+                   "genetic_code_table", "protein_sequence"):
         assert needed in header
     assert all(f"constraint_{name}" in header for name in HARD_CONSTRAINTS)
 
@@ -111,8 +112,38 @@ def test_scores_survive_the_round_trip_exactly(pipeline, tmp_path):
         assert row["gc_suitability"] == pytest.approx(c.scores["gc_suitability"], rel=1e-12)
         assert row["weighted_score"] == pytest.approx(c.scores["weighted_score"], rel=1e-12)
         assert row["rna_mfe"] == pytest.approx(c.scores["mfe"], rel=1e-12)
+        assert row["five_prime_mfe"] == pytest.approx(c.scores["five_prime_mfe"], rel=1e-12)
+        if "dp_five_prime_mfe" in c.scores:
+            assert row["dp_five_prime_mfe"] == pytest.approx(c.scores["dp_five_prime_mfe"], rel=1e-12)
+        else:
+            assert math.isnan(row["dp_five_prime_mfe"])
         assert row["rna_suitability"] == pytest.approx(c.scores["rna_suitability"], rel=1e-12)
         assert row["rna_structure"] == c.flags["rna_structure"]
+
+
+def test_five_prime_mfe_and_dp_five_prime_mfe_round_trip_and_unavailable(tmp_path):
+    with_mfe = lone(
+        "with_mfe",
+        dna="ATGAAAACCTAG",
+        protein="MKT*",
+        valid=True,
+        five_prime_mfe=-1.234567890123,
+        dp_five_prime_mfe=-0.987654321098,
+    )
+    without_mfe = lone(
+        "without_mfe",
+        dna="ATGAAGACCTAG",
+        protein="MKT*",
+        valid=True,
+        five_prime_mfe=None,
+        dp_five_prime_mfe=float("nan"),
+    )
+    export_csv([with_mfe, without_mfe], tmp_path / "mfe.csv", HOST, 1)
+    df = read_candidates_csv(tmp_path / "mfe.csv").set_index("candidate_id")
+    assert df.loc["with_mfe", "five_prime_mfe"] == pytest.approx(-1.234567890123, rel=1e-12)
+    assert df.loc["with_mfe", "dp_five_prime_mfe"] == pytest.approx(-0.987654321098, rel=1e-12)
+    assert math.isnan(df.loc["without_mfe", "five_prime_mfe"])
+    assert math.isnan(df.loc["without_mfe", "dp_five_prime_mfe"])
 
 
 def test_ml_score_and_pareto_status_are_exported(pipeline, tmp_path):

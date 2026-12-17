@@ -39,7 +39,17 @@ from core.candidate_manager import Candidate, codon_distance
 from core.pareto_optimizer import dominates, non_dominated_sort
 from core.sequence_evaluator import HARD_CONSTRAINTS, EvaluationSettings, evaluate_candidates
 
-KNOWN_OBJECTIVES = ("usage_suitability", "gc_suitability", "rna_suitability", "five_prime_mfe", "ml_score", "cai")  # all maximised
+KNOWN_OBJECTIVES = (
+    "usage_suitability",
+    "gc_suitability",
+    "rna_suitability",
+    "five_prime_mfe",
+    "log_score_host2",
+    "usage_suitability_host2",
+    "cai_host2",
+    "ml_score",
+    "cai",
+)  # all maximised
 DEFAULT_OBJECTIVES = ("usage_suitability", "gc_suitability", "rna_suitability", "ml_score")
 SORT_MODES = ("pareto", "weighted")
 
@@ -47,6 +57,10 @@ APPROXIMATION_NOTE = (
     "The search is bounded by per-state archive limits and a candidate-pool limit, so only a subset of the "
     "possible sequences was generated and ranked. The Pareto front below is the front of that pool only: the "
     "result is approximate and other sequences may exist that were never examined."
+)
+EXACT_SEARCH_NOTE = (
+    "Exact search ran with uncapped DP archives and candidate pool: no archive or pool limit truncated "
+    "non-dominated DP solutions for the configured constraints and objectives."
 )
 
 
@@ -92,17 +106,30 @@ class SearchLimits:
     pool_limit: Optional[int] = None
     pool_truncated: bool = False  # the candidate pool dropped candidates to respect its limit
     near_duplicates_skipped: int = 0
+    exact_search: bool = False
 
     @classmethod
     def from_runs(cls, dp_result=None, manager=None) -> "SearchLimits":
         """Read the limits from a DPResult and/or a CandidateManager (either may be omitted)."""
         report = getattr(manager, "report", None)
+        near_dups = getattr(report, "near_duplicates_skipped", 0) if report else 0
+        archive_trunc = bool(dp_result.approximate) if dp_result is not None else False
+        pool_trunc = bool(getattr(manager, "truncated", False))
+        exact = (
+            dp_result is not None
+            and manager is not None
+            and dp_result.settings.archive_limit is None
+            and not archive_trunc
+            and not pool_trunc
+            and near_dups == 0
+        )
         return cls(
             archive_limit=dp_result.settings.archive_limit if dp_result is not None else None,
-            archive_truncated=bool(dp_result.approximate) if dp_result is not None else False,
+            archive_truncated=archive_trunc,
             pool_limit=getattr(manager, "pool_limit", None),
-            pool_truncated=bool(getattr(manager, "truncated", False)),
-            near_duplicates_skipped=getattr(report, "near_duplicates_skipped", 0) if report else 0,
+            pool_truncated=pool_trunc,
+            near_duplicates_skipped=near_dups,
+            exact_search=exact,
         )
 
 
@@ -144,6 +171,8 @@ def _statement(n: int, n_front: int, objectives: tuple[str, ...]) -> str:
 
 
 def _limit_notes(limits: Optional[SearchLimits]) -> list[str]:
+    if limits is not None and limits.exact_search:
+        return [EXACT_SEARCH_NOTE]
     notes = [APPROXIMATION_NOTE]
     if limits is None:
         return notes

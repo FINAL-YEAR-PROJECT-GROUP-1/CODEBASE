@@ -14,7 +14,7 @@ class ParetoRecord:
 
     __slots__ = (
         "codon", "parent", "position", "gc", "log_score", "rare_codons", "five_prime_mfe",
-        "candidate_id", "objectives",
+        "log_score_host2", "candidate_id", "objectives",
     )
 
     def __init__(
@@ -28,6 +28,7 @@ class ParetoRecord:
         candidate_id: int = -1,
         objectives: Optional[tuple[float, ...]] = None,
         five_prime_mfe: Optional[float] = None,
+        log_score_host2: Optional[float] = None,
     ):
         self.codon = codon  # the codon selected at this record's position ("" for the root)
         self.parent = parent  # predecessor pointer
@@ -36,6 +37,7 @@ class ParetoRecord:
         self.log_score = log_score  # sum of log codon frequencies
         self.rare_codons = rare_codons
         self.five_prime_mfe = five_prime_mfe  # 5' mRNA folding MFE (kcal/mol) once opening window is placed
+        self.log_score_host2 = log_score_host2  # optional second-host cumulative log codon-usage score
         self.candidate_id = candidate_id  # unique id within one DP run; -1 if unassigned
         # Maximisation-form vector used for Pareto dominance (rare codons negated by default).
         self.objectives = objectives if objectives is not None else (log_score, -float(rare_codons))

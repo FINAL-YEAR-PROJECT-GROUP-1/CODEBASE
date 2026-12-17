@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Optional
 
 from Bio.Data import CodonTable
 
 STOP = "*"
+DEFAULT_MAX_PROTEIN_LENGTH = 1500
 # terminal: keep a trailing '*' as an explicit stop stage; strip: drop it; reject: error.
 STOP_POLICIES = ("terminal", "strip", "reject")
 
 _WHITESPACE = re.compile(r"\s+")
+_DNA_CHARS = frozenset("ACGT")
+_RNA_CHARS = frozenset("ACGU")
 _AMBIGUOUS = {
     "X": "unknown",
     "B": "Asx",
@@ -34,6 +38,7 @@ class ValidationResult:
     table_id: int
     protein: str = ""  # normalised, without the terminal stop
     terminal_stop: bool = False
+    nucleotide_like: bool = False
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -77,6 +82,15 @@ def valid_amino_acids(table_id: int = 1) -> frozenset[str]:
     return frozenset(CodonTable.unambiguous_dna_by_id[tid].forward_table.values())
 
 
+def is_nucleotide_like(sequence: str, min_length: int = 9) -> bool:
+    """Return True when a sequence >= `min_length` consists exclusively of DNA (ACGT) or RNA (ACGU) bases."""
+    body = normalize_sequence(sequence).rstrip(STOP)
+    if len(body) < min_length:
+        return False
+    chars = set(body)
+    return chars <= _DNA_CHARS or chars <= _RNA_CHARS
+
+
 def normalize_sequence(text: str) -> str:
     """Upper-case, drop FASTA header lines and all whitespace."""
     lines = [ln for ln in str(text).splitlines() if not ln.lstrip().startswith(">")]
@@ -118,9 +132,13 @@ def validate_protein(
     table_id: int = 1,
     stop_policy: str = "terminal",
     record_id: str = "sequence_1",
+    allow_nucleotide_like: bool = False,
+    max_length: Optional[int] = DEFAULT_MAX_PROTEIN_LENGTH,
 ) -> ValidationResult:
     if stop_policy not in STOP_POLICIES:
         raise ValueError(f"stop_policy must be one of {STOP_POLICIES}, got {stop_policy!r}")
+    if max_length is not None and max_length < 1:
+        raise ValueError(f"max_length must be >= 1 or None, got {max_length!r}")
     tid = validate_genetic_code(table_id)
     result = ValidationResult(record_id=record_id, table_id=tid)
 
@@ -146,6 +164,13 @@ def validate_protein(
         result.errors.append("sequence contains no amino acids")
         return result
 
+    if max_length is not None and len(body) > max_length:
+        result.errors.append(
+            f"protein sequence length ({len(body)} aa) exceeds the maximum allowed limit of {max_length} aa; "
+            "increase max_protein_length or split the sequence"
+        )
+        return result
+
     internal = [i for i, c in enumerate(body, 1) if c == STOP]
     if internal:
         result.errors.append(f"internal stop '*' at position(s) {_fmt_positions(internal)}")
@@ -159,11 +184,22 @@ def validate_protein(
         label = f" ({_AMBIGUOUS[c]})" if c in _AMBIGUOUS else ""
         result.errors.append(f"invalid amino acid '{c}'{label} at position(s) {_fmt_positions(pos)}")
 
-    if not result.errors:
-        if len(body) >= 9 and set(body) <= set("ACGTU"):
-            result.warnings.append("sequence consists only of A/C/G/T/U; it may be nucleotides, not protein")
-        if body[0] != "M":
-            result.warnings.append("sequence does not start with Met (M)")
+    result.nucleotide_like = is_nucleotide_like(body)
+    if result.nucleotide_like and not result.errors:
+        if allow_nucleotide_like:
+            result.warnings.append(
+                "sequence consists only of A/C/G/T/U (nucleotides); accepted as protein by explicit override"
+            )
+        else:
+            result.errors.append(
+                "sequence consists exclusively of A/C/G/T bases and resembles DNA, not protein; "
+                "enable allow_nucleotide_like / confirm override if this is truly an A/C/G/T-only peptide"
+            )
+    elif result.nucleotide_like and result.errors:
+        result.errors.append("sequence consists only of A/C/G/U bases and looks like RNA, not protein")
+
+    if not result.errors and body[0] != "M":
+        result.warnings.append("sequence does not start with Met (M)")
     return result
 
 
@@ -171,10 +207,19 @@ def validate_records(
     records: list[SequenceRecord],
     table_id: int = 1,
     stop_policy: str = "terminal",
+    allow_nucleotide_like: bool = False,
+    max_length: Optional[int] = DEFAULT_MAX_PROTEIN_LENGTH,
 ) -> list[ValidationResult]:
     results, seen = [], set()
     for rec in records:
-        res = validate_protein(rec.sequence, table_id, stop_policy, record_id=rec.id)
+        res = validate_protein(
+            rec.sequence,
+            table_id,
+            stop_policy,
+            record_id=rec.id,
+            allow_nucleotide_like=allow_nucleotide_like,
+            max_length=max_length,
+        )
         if rec.id in seen:
             res.errors.append(f"duplicate record id '{rec.id}'")
         seen.add(rec.id)
@@ -182,11 +227,23 @@ def validate_records(
     return results
 
 
-def validate_text(text: str, table_id: int = 1, stop_policy: str = "terminal") -> list[ValidationResult]:
+def validate_text(
+    text: str,
+    table_id: int = 1,
+    stop_policy: str = "terminal",
+    allow_nucleotide_like: bool = False,
+    max_length: Optional[int] = DEFAULT_MAX_PROTEIN_LENGTH,
+) -> list[ValidationResult]:
     """Parse raw/FASTA text and validate every record."""
     records = parse_fasta(text)
     if not records:
         empty = ValidationResult(record_id="sequence_1", table_id=validate_genetic_code(table_id))
         empty.errors.append("no sequence provided")
         return [empty]
-    return validate_records(records, table_id, stop_policy)
+    return validate_records(
+        records,
+        table_id,
+        stop_policy,
+        allow_nucleotide_like=allow_nucleotide_like,
+        max_length=max_length,
+    )

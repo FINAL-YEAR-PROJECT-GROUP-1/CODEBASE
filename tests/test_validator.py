@@ -2,6 +2,7 @@ import pytest
 
 from core.validator import (
     available_genetic_codes,
+    is_nucleotide_like,
     parse_fasta,
     validate_genetic_code,
     validate_protein,
@@ -37,9 +38,29 @@ def test_empty_and_stop_only():
     assert not validate_protein("*").ok
 
 
-def test_dna_lookalike_warns():
-    r = validate_protein("ACGTACGTAC")
-    assert r.ok and any("nucleotide" in w for w in r.warnings)
+def test_dna_lookalike_rejected_by_default_and_allowed_with_override():
+    # Positive nucleotide-like detection: DNA and RNA sequences are rejected by default.
+    dna = validate_protein("ACGTACGTAC")
+    assert not dna.ok and dna.nucleotide_like
+    assert any("DNA/RNA" in e or "A/C/G/T" in e for e in dna.errors)
+
+    orf = validate_protein("ATGGCTAGCTAAGCTTGA")
+    assert not orf.ok and orf.nucleotide_like
+
+    rna = validate_protein("AUGGCUAGCUAAGCU")
+    assert not rna.ok and rna.nucleotide_like
+
+    # Explicit override permits nucleotide-like peptide with clear warning.
+    overridden = validate_protein("ACGTACGTAC", allow_nucleotide_like=True)
+    assert overridden.ok and overridden.nucleotide_like
+    assert any("nucleotide" in w for w in overridden.warnings)
+
+    # Negative check: legitimate proteins containing A/C/G/T letters alongside non-ACGT amino acids are NOT rejected.
+    for leg_prot in ("MKTAYIAKQR", "MATCGLK", "ACGTAAAAK", "ACGT"):
+        res = validate_protein(leg_prot)
+        assert res.ok and not res.nucleotide_like
+    assert not is_nucleotide_like("MKTAYIAKQR")
+    assert is_nucleotide_like("AAACCCGGGTTT")
 
 
 def test_parse_fasta_multiple_records_and_headerless():

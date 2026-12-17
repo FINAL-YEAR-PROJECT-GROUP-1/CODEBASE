@@ -36,7 +36,7 @@ from .pareto_optimizer import ArchiveMap
 from .validator import STOP, normalize_sequence
 
 DEFAULT_OBJECTIVES = ("log_score", "rare_codons")
-OBJECTIVES = ("log_score", "rare_codons", "five_prime_mfe")
+OBJECTIVES = ("log_score", "rare_codons", "five_prime_mfe", "log_score_host2")
 
 
 class StateKey(NamedTuple):
@@ -83,6 +83,7 @@ class CodonChoice(NamedTuple):
     gc: int
     log_freq: float
     is_rare: int
+    log_freq_host2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -96,7 +97,9 @@ class DPSettings:
     min_relative_adaptiveness: float = 0.0  # drop codons below this fraction of the best synonym
     rare_threshold: float = 0.2  # relative adaptiveness below this counts as "rare"
     objectives: tuple[str, ...] = DEFAULT_OBJECTIVES
+    second_host: Optional[str] = None
     five_prime_nt: int = 30  # opening mRNA nucleotides folded when 'five_prime_mfe' is active
+    five_prime_leader: str = ""  # optional upstream 5' leader sequence (A/C/G/T only, <=60 nt)
     # Cap on distinct 5' prefixes retained per stage < k* when archive_limit is set (None = unlimited).
     five_prime_prefix_limit: Optional[int] = 2000
     # False keeps every constraint-satisfying sequence instead of only non-dominated ones. Exponential:
@@ -108,12 +111,20 @@ class DPSettings:
     def __post_init__(self) -> None:
         if "log_score" not in self.objectives or not set(self.objectives) <= set(OBJECTIVES):
             raise ValueError(f"objectives must include 'log_score' and be a subset of {OBJECTIVES}")
+        if self.second_host is not None and not str(self.second_host).strip():
+            raise ValueError("second_host must be non-empty or None")
         if self.window_size is not None and self.window_size < 3:
             raise ValueError("window_size must be >= 3 nt")
         if not 0 <= self.min_relative_adaptiveness <= 1:
             raise ValueError("min_relative_adaptiveness must be in [0, 1]")
         if self.five_prime_nt < 3:
             raise ValueError("five_prime_nt must be >= 3 nt")
+        if self.five_prime_leader:
+            from services.rna_structure import validate_five_prime_leader
+
+            object.__setattr__(self, "five_prime_leader", validate_five_prime_leader(self.five_prime_leader))
+        elif self.five_prime_leader is None:
+            object.__setattr__(self, "five_prime_leader", "")
         if self.five_prime_prefix_limit is not None and self.five_prime_prefix_limit < 1:
             raise ValueError("five_prime_prefix_limit must be >= 1 or None")
 
@@ -167,9 +178,16 @@ class DPResult:
 
 
 def build_stages(
-    protein: str, usage: CodonUsageTable, settings: DPSettings
+    protein: str,
+    usage: CodonUsageTable,
+    settings: DPSettings,
+    second_usage: Optional[CodonUsageTable] = None,
 ) -> tuple[list[list[CodonChoice]], int]:
     """Per-position codon options for a normalised protein, and the unconstrained search-space size."""
+    if second_usage is not None and second_usage.table_id != usage.table_id:
+        raise ValueError(
+            f"second_usage uses genetic code {second_usage.table_id}, primary host uses {usage.table_id}"
+        )
     stages: list[list[CodonChoice]] = []
     search_space = 1
     for aa in protein:
@@ -177,8 +195,13 @@ def build_stages(
         search_space *= len(synonyms)
         allowed = usage.allowed_codons(aa, settings.min_relative_adaptiveness)
         stages.append([
-            CodonChoice(c, gc_count(c), usage.log_frequency(c),
-                        int(usage.relative_adaptiveness(c) < settings.rare_threshold))
+            CodonChoice(
+                c,
+                gc_count(c),
+                usage.log_frequency(c),
+                int(usage.relative_adaptiveness(c) < settings.rare_threshold),
+                second_usage.log_frequency(c) if second_usage is not None else 0.0,
+            )
             for c in allowed
         ])
     return stages, search_space
@@ -212,13 +235,22 @@ def _cap_five_prime_layer(
     for key, arch in layer.items():
         best_rec = max((rec for _, rec in arch.entries), key=lambda r: (r.log_score, -r.rare_codons))
         items.append((key, arch, best_rec))
-    items.sort(key=lambda it: (-it[2].log_score, it[2].rare_codons, it[0].gc, it[0].five_prime_prefix))
+    items.sort(
+        key=lambda it: (
+            -it[2].log_score,
+            it[2].rare_codons,
+            it[0].gc,
+            it[0].motif_state,
+            it[0].context,
+            it[0].five_prime_prefix,
+        )
+    )
 
     by_gc: dict[int, list[tuple[StateKey, ParetoRecord, tuple[float, ...]]]] = {}
     for key, arch, best_rec in items:
         by_gc.setdefault(key.gc, []).append((key, best_rec, best_rec.objectives))
 
-    chosen_keys: set[StateKey] = set()
+    chosen_keys: list[StateKey] = []
     # Round-robin across GC buckets to preserve GC diversity while picking best scores first.
     buckets = list(by_gc.values())
     idx = 0
@@ -226,7 +258,7 @@ def _cap_five_prime_layer(
         progressed = False
         for bucket in buckets:
             if idx < len(bucket):
-                chosen_keys.add(bucket[idx][0])
+                chosen_keys.append(bucket[idx][0])
                 progressed = True
                 if len(chosen_keys) >= limit:
                     break
@@ -248,11 +280,24 @@ def optimize(
     detector: Optional[MotifDetector] = None,
     settings: Optional[DPSettings] = None,
     five_prime_mfe_fn: Optional[Callable[[str, int], Optional[float]]] = None,
+    second_usage: Optional[CodonUsageTable] = None,
 ) -> DPResult:
     """Run the DP. A trailing '*' in `protein` adds an explicit stop-codon stage."""
     t0 = perf_counter()
     settings = settings or DPSettings()
     detector = detector or MotifDetector()
+
+    use_host2 = ("log_score_host2" in settings.objectives) or (settings.second_host is not None)
+    if use_host2:
+        if second_usage is None:
+            raise ValueError("second_usage CodonUsageTable is required when 'log_score_host2' or second_host is set")
+        if (
+            settings.second_host is not None
+            and second_usage.host.strip().lower() != settings.second_host.strip().lower()
+        ):
+            raise ValueError(
+                f"second_usage host {second_usage.host!r} does not match DPSettings.second_host {settings.second_host!r}"
+            )
 
     prot = normalize_sequence(protein)
     if not prot:
@@ -260,7 +305,7 @@ def optimize(
     if STOP in prot[:-1]:
         raise ValueError("internal stop '*' is not allowed")
 
-    stages, search_space = build_stages(prot, usage, settings)
+    stages, search_space = build_stages(prot, usage, settings, second_usage=second_usage if use_host2 else None)
     n = len(stages)
     result = DPResult(protein=prot, settings=settings, search_space=search_space)
     stats = result.stats
@@ -288,13 +333,20 @@ def optimize(
     effective_5p_limit = None if settings.archive_limit is None else settings.five_prime_prefix_limit
     five_prime_truncated = False
 
-    def vector(log_score: float, rare: int, fp_mfe: Optional[float] = None) -> tuple[float, ...]:
+    def vector(
+        log_score: float,
+        rare: int,
+        fp_mfe: Optional[float] = None,
+        log_score_host2: Optional[float] = None,
+    ) -> tuple[float, ...]:
         vals = [log_score]
         if use_rare:
             vals.append(-float(rare))
         if use_five_prime:
             # Before k_star, distinct 5' prefixes never share a StateKey so 0.0 never causes pruning.
             vals.append(0.0 if fp_mfe is None else float(fp_mfe))
+        if use_host2:
+            vals.append(0.0 if log_score_host2 is None else float(log_score_host2))
         return tuple(vals)
 
     def new_layer() -> ArchiveMap[StateKey, ParetoRecord]:
@@ -311,7 +363,8 @@ def optimize(
     # 1. Initialise: the root state holds the root record.
     ids = count(1)  # candidate_id for every record created in this run (the root is 0)
     root = root_record()
-    root.objectives = vector(0.0, 0, None)
+    root.log_score_host2 = 0.0 if use_host2 else None
+    root.objectives = vector(0.0, 0, None, root.log_score_host2)
     layer = new_layer()
     layer.add(StateKey.initial(detector.start_state), root.objectives, root)
 
@@ -363,7 +416,20 @@ def optimize(
                             fp_mfe = None
                         elif pos_after == k_star:
                             prefix_dna = (reconstruct_dna(parent, check=False) + choice.codon)[: settings.five_prime_nt]
-                            val = mfe_scorer(prefix_dna, settings.five_prime_nt)
+                            if not settings.five_prime_leader:
+                                val = mfe_scorer(prefix_dna, settings.five_prime_nt)
+                            else:
+                                from services import rna_structure
+
+                                if mfe_scorer is rna_structure.five_prime_mfe:
+                                    val = rna_structure.five_prime_mfe(
+                                        prefix_dna, settings.five_prime_nt, settings.five_prime_leader
+                                    )
+                                else:
+                                    val = mfe_scorer(
+                                        settings.five_prime_leader + prefix_dna,
+                                        len(settings.five_prime_leader) + settings.five_prime_nt,
+                                    )
                             if val is None:
                                 raise RuntimeError("5' MFE scorer returned None while 'five_prime_mfe' is active")
                             fp_mfe = float(val)
@@ -371,11 +437,15 @@ def optimize(
                             fp_mfe = parent.five_prime_mfe
                     else:
                         fp_mfe = None
+                    log_score_host2 = (
+                        ((parent.log_score_host2 or 0.0) + choice.log_freq_host2) if use_host2 else None
+                    )
                     record = ParetoRecord(
                         choice.codon, parent, pos_after, g2, log_score, rare_total,
                         candidate_id=next(ids),
-                        objectives=vector(log_score, rare_total, fp_mfe),
+                        objectives=vector(log_score, rare_total, fp_mfe, log_score_host2),
                         five_prime_mfe=fp_mfe,
+                        log_score_host2=log_score_host2,
                     )
                     stats.records_created += 1
                     arch2.add(record.objectives, record)

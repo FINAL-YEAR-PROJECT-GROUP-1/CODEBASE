@@ -96,6 +96,8 @@ class CandidateManager:
             if record.five_prime_mfe is not None:
                 scores["dp_five_prime_mfe"] = record.five_prime_mfe
                 scores["five_prime_mfe"] = record.five_prime_mfe
+            if record.log_score_host2 is not None:
+                scores["log_score_host2"] = record.log_score_host2
             self._pool[dna] = Candidate(
                 id="", dna=dna, protein=self.protein, gc_count=record.gc,
                 gc_percent=gc_percent(dna), log_score=record.log_score, rare_codons=record.rare_codons,
@@ -117,19 +119,27 @@ class CandidateManager:
         return bool(self._pool) and all("dp_five_prime_mfe" in c.scores for c in self._pool.values())
 
     @property
+    def _has_host2(self) -> bool:
+        return bool(self._pool) and all("log_score_host2" in c.scores for c in self._pool.values())
+
+    @property
     def _senses(self) -> tuple[str, ...]:
         senses = [MAX, MIN]
         if self._has_five_prime_mfe:
+            senses.append(MAX)
+        if self._has_host2:
             senses.append(MAX)
         if self.gc_target is not None:
             senses.append(MIN)
         return tuple(senses)
 
     def _objectives(self, c: Candidate) -> tuple[float, ...]:
-        """(log score: max, rare codons: min[, dp_five_prime_mfe: max][, GC distance: min])."""
+        """(log score: max, rare codons: min[, dp_five_prime_mfe: max][, log_score_host2: max][, GC distance: min])."""
         obj = [c.log_score, float(c.rare_codons)]
         if self._has_five_prime_mfe:
             obj.append(c.scores["dp_five_prime_mfe"])
+        if self._has_host2:
+            obj.append(c.scores["log_score_host2"])
         if self.gc_target is not None:
             obj.append(abs(c.gc_percent - sum(self.gc_target) / 2))
         return tuple(obj)

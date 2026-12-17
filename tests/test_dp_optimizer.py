@@ -136,3 +136,39 @@ def test_stats_are_populated(usage, detector):
     assert st.states_explored > 0 and st.transitions_evaluated > 0 and st.runtime_s >= 0
     assert res.search_space == 1536
     assert math.isfinite(max(l.log_score for l in res.labels))
+
+
+def test_second_host_objective_in_dp_produces_genuine_tradeoffs(usage, detector):
+    from core.codon_usage import load_project_hosts
+
+    tables = load_project_hosts("data/codon_usage.csv")
+    yeast = tables["Saccharomyces cerevisiae"]
+
+    base = optimize("MKTAYIAKQR", usage, detector, DPSettings(gc_min=35, gc_max=65, archive_limit=None))
+    dual = optimize(
+        "MKTAYIAKQR",
+        usage,
+        detector,
+        DPSettings(gc_min=35, gc_max=65, second_host="Saccharomyces cerevisiae", archive_limit=None),
+        second_usage=yeast,
+    )
+    assert dual.ok
+    assert "log_score_host2" not in base.settings.objectives
+    assert all(l.log_score_host2 is None for l in base.labels)
+    assert all(l.log_score_host2 is not None and math.isfinite(l.log_score_host2) for l in dual.labels)
+    # Every candidate's log_score_host2 matches direct scoring against yeast codon table.
+    for lbl in dual.labels:
+        dna = reconstruct_dna(lbl)
+        assert lbl.log_score_host2 == pytest.approx(yeast.score_dna(dna), rel=1e-12)
+    # Dual-host DP reveals trade-offs: strictly more than 1 point on host1 vs host2.
+    pairs = {(round(l.log_score, 6), round(float(l.log_score_host2), 6)) for l in dual.labels}
+    assert len(pairs) >= 2
+    assert len({round(l.log_score, 6) for l in dual.labels}) >= 2
+    assert len({round(float(l.log_score_host2), 6) for l in dual.labels}) >= 2
+
+
+def test_second_host_validation_errors(usage):
+    with pytest.raises(ValueError):
+        DPSettings(second_host="   ")
+    with pytest.raises(ValueError):
+        optimize("MK", usage, settings=DPSettings(second_host="Saccharomyces cerevisiae"))

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Callable, Optional
 
 from .candidate_manager import Candidate
 from .codon_mapper import codon_to_amino_acid, split_codons, to_dna, translate
@@ -287,6 +287,7 @@ def evaluate_candidates(
     detector: MotifDetector,
     settings: EvaluationSettings,
     rna_settings: object = None,
+    progress_callback: Optional[Callable[[int, int], None]] = None,
 ) -> tuple[list[Candidate], list[tuple[Candidate, list[str]]]]:
     """Evaluate every candidate, write scores/flags onto it, and split into (valid, rejected+reasons).
 
@@ -316,7 +317,7 @@ def evaluate_candidates(
     if rna_settings is not None and valid:
         from services import rna_structure
 
-        status = rna_structure.annotate_candidates(valid, rna_settings)
+        status = rna_structure.annotate_candidates(valid, rna_settings, progress_callback=progress_callback)
         for c in valid:
             c.flags["rna_status"] = status.message
     return valid, rejected

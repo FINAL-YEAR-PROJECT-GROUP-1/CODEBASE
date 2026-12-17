@@ -10,21 +10,25 @@ import hashlib
 import json
 import math
 import platform
-from dataclasses import asdict, is_dataclass
+import subprocess
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Union
 
-DEFAULT_RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
+from ml import model_validator as mv
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 def _json_safe(value: Any) -> Any:
-    """Recursively convert values into strict JSON-compatible types (NaN/Inf -> None)."""
+    """Recursively convert values into strict JSON-compatible types (NaN/Inf -> None, Paths portable)."""
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, Path):
-        return str(value)
+        return mv.to_project_relative_path(value, PROJECT_ROOT)
     if is_dataclass(value) and not isinstance(value, type):
         return _json_safe(asdict(value))
     if isinstance(value, Mapping):
@@ -32,6 +36,25 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (list, tuple, set)):
         return [_json_safe(v) for v in value]
     return str(value)
+
+
+def collect_git_commit(project_root: Path = PROJECT_ROOT) -> Optional[str]:
+    """Return current HEAD commit SHA-1 when inside a Git repository, else None."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=project_root,
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode == 0:
+            sha = proc.stdout.strip()
+            return sha or None
+    except Exception:
+        pass
+    return None
 
 
 def file_sha256(path: Union[str, Path]) -> Optional[str]:
@@ -134,27 +157,39 @@ def build_run_record(result: Any) -> dict[str, Any]:
     }
 
     algo_config = {
+        "active_preset": getattr(result, "active_preset", None),
+        "exact_search": bool(getattr(result, "is_exact", False)),
         "dp_objectives": list(dp.settings.objectives) if dp is not None else [],
+        "second_host": getattr(result, "second_host", None),
         "archive_limit": dp.settings.archive_limit if dp is not None else None,
         "five_prime_nt": dp.settings.five_prime_nt if dp is not None else None,
+        "five_prime_leader": dp.settings.five_prime_leader if dp is not None else getattr(result.settings, "five_prime_leader", ""),
         "five_prime_prefix_limit": dp.settings.five_prime_prefix_limit if dp is not None else None,
         "pool_limit": getattr(result.settings, "pool_limit", None),
         "approximate": search_stats["approximate"] or search_stats["pool_truncated"],
     }
 
     timings = dict(getattr(result, "timings_s", {}) or {})
+    versions_meta = _json_safe(dict(getattr(result, "metadata", {}) or {}))
+    if "library_versions" not in versions_meta:
+        versions_meta["library_versions"] = collect_library_versions()
+    if "git_commit" not in versions_meta or versions_meta["git_commit"] is None:
+        versions_meta["git_commit"] = collect_git_commit()
+
     record = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": result.run_id,
         "timestamp": result.timestamp,
+        "git_commit": versions_meta.get("git_commit"),
         "ok": bool(result.ok),
         "input_protein": result.protein_input,
         "normalized_protein": result.protein,
         "host": result.host,
+        "second_host": getattr(result, "second_host", None),
         "genetic_code_table": result.genetic_code_table,
         "optimization_settings": _json_safe(result.settings),
         "algorithm_configuration": algo_config,
-        "versions": _json_safe(result.metadata),
+        "versions": versions_meta,
         "execution_time_s": float(timings.get("total", 0.0)),
         "timings_s": timings,
         "search_stats": search_stats,
@@ -265,3 +300,166 @@ def compare_runs(run_a: Mapping[str, Any], run_b: Mapping[str, Any]) -> dict[str
             _best_metric(run_b.get("candidates", []), "five_prime_mfe"),
         ),
     }
+
+
+@dataclass(frozen=True)
+class ReproducibilityReport:
+    """Comparison outcome between a saved run JSON record and a fresh re-execution."""
+
+    run_id: str
+    reproduced_run_id: str
+    reproducible: bool
+    summary: str
+    saved_candidate_count: int
+    reproduced_candidate_count: int
+    shared_dna_count: int
+    exact_sequence_match: bool
+    missing_dnas: list[str]
+    extra_dnas: list[str]
+    max_objective_diff: float
+    objective_mismatches: list[str]
+    hash_mismatches: list[str]
+    tolerance: float
+    execution_time_s: float
+
+
+def _reconstruct_pipeline_settings(saved: Mapping[str, Any]) -> Any:
+    from services.pipeline import PipelineSettings
+
+    raw = dict(saved.get("optimization_settings", {}) or {})
+    valid_names = {f.name for f in fields(PipelineSettings)}
+    filtered = {k: v for k, v in raw.items() if k in valid_names}
+    for tup_field in ("motif_categories", "ranking_objectives"):
+        if tup_field in filtered and isinstance(filtered[tup_field], list):
+            filtered[tup_field] = tuple(filtered[tup_field])
+    for path_field in ("codon_usage_path", "hosts_dir", "motifs_path", "model_path", "metadata_path"):
+        if filtered.get(path_field):
+            filtered[path_field] = mv.resolve_project_path(str(filtered[path_field]), PROJECT_ROOT)
+    filtered["save_history"] = False
+    filtered["results_dir"] = None
+    if "genetic_code_table" not in filtered and "genetic_code_table" in saved:
+        filtered["genetic_code_table"] = int(saved["genetic_code_table"])
+    return PipelineSettings(**filtered)
+
+
+def reproduce_run(json_path: Union[str, Path], tol: float = 1e-6) -> ReproducibilityReport:
+    """Load a saved run JSON, re-execute `run_pipeline`, and verify DNA & objective identity."""
+    from services.pipeline import run_pipeline
+
+    if tol < 0 or not math.isfinite(tol):
+        raise ValueError(f"tol must be finite and >= 0, got {tol!r}")
+
+    saved = load_run(json_path)
+    settings = _reconstruct_pipeline_settings(saved)
+    protein = str(saved.get("input_protein") or saved.get("normalized_protein") or "")
+    host = str(saved.get("host") or "")
+    new_res = run_pipeline(protein, host=host, settings=settings)
+
+    saved_cands = list(saved.get("candidates", []) or [])
+    saved_dnas = [str(c.get("dna", "")) for c in saved_cands]
+    new_dnas = [c.dna for c in new_res.candidates]
+
+    saved_set, new_set = set(saved_dnas), set(new_dnas)
+    missing_dnas = sorted(saved_set - new_set)
+    extra_dnas = sorted(new_set - saved_set)
+    exact_sequence_match = bool(saved_dnas == new_dnas and saved_set == new_set)
+
+    # Check input dataset / motif file SHA-256 consistency when saved.
+    hash_mismatches: list[str] = []
+    saved_ver = saved.get("versions", {}) or {}
+    new_meta = new_res.metadata or {}
+    for hkey in ("codon_usage_sha256", "motifs_sha256"):
+        old_h = saved_ver.get(hkey)
+        new_h = new_meta.get(hkey)
+        if old_h is not None and new_h is not None and old_h != new_h:
+            hash_mismatches.append(f"{hkey}: saved {old_h[:12]} != current {new_h[:12]}")
+    old_map = saved_ver.get("codon_usage_sha256s") or {}
+    new_map = new_meta.get("codon_usage_sha256s") or {}
+    for rel, old_h in old_map.items():
+        if rel in new_map and old_h is not None and new_map[rel] is not None and old_h != new_map[rel]:
+            hash_mismatches.append(f"{rel}: saved {old_h[:12]} != current {new_map[rel][:12]}")
+
+    # Compare objective scores and discrete DP metrics per candidate DNA.
+    saved_by_dna = {str(c.get("dna", "")): c for c in saved_cands}
+    new_by_dna = {c.dna: c for c in new_res.candidates}
+    compare_metrics = (
+        "log_score",
+        "usage_suitability",
+        "cai",
+        "gc_percent",
+        "gc_suitability",
+        "mfe",
+        "five_prime_mfe",
+        "dp_five_prime_mfe",
+        "log_score_host2",
+        "usage_suitability_host2",
+        "cai_host2",
+        "ml_score",
+        "weighted_score",
+    )
+    max_diff = 0.0
+    mismatches: list[str] = []
+    for dna in sorted(saved_set & new_set):
+        sc_old = saved_by_dna[dna].get("scores") or {}
+        sc_new = new_by_dna[dna].scores
+        for m in compare_metrics:
+            in_old = m in sc_old and sc_old[m] is not None
+            in_new = m in sc_new and sc_new[m] is not None and math.isfinite(float(sc_new[m]))
+            if in_old != in_new:
+                mismatches.append(f"{dna[:12]}.. {m}: presence mismatch (saved={in_old}, new={in_new})")
+                continue
+            if in_old and in_new:
+                v_old, v_new = float(sc_old[m]), float(sc_new[m])
+                diff = abs(v_old - v_new)
+                limit = tol * max(1.0, abs(v_old), abs(v_new))
+                max_diff = max(max_diff, diff)
+                if diff > limit:
+                    mismatches.append(f"{dna[:12]}.. {m}: saved={v_old:.8g} vs new={v_new:.8g} (diff={diff:.3g})")
+        for fkey in ("pareto_front", "pareto_rank"):
+            f_old = (saved_by_dna[dna].get("flags") or {}).get(fkey)
+            f_new = new_by_dna[dna].flags.get(fkey)
+            if f_old != f_new:
+                mismatches.append(f"{dna[:12]}.. {fkey}: saved={f_old!r} vs new={f_new!r}")
+
+    reproducible = bool(
+        new_res.ok
+        and exact_sequence_match
+        and not mismatches
+        and not hash_mismatches
+        and max_diff <= max(tol, 1e-12) * max(1.0, max_diff)
+    )
+    if not new_res.ok:
+        summary = f"Re-execution failed: {'; '.join(new_res.errors)}"
+        reproducible = False
+    elif reproducible:
+        summary = (
+            f"Run `{saved.get('run_id')}` reproduced identically: {len(new_dnas)}/{len(saved_dnas)} candidate DNAs "
+            f"and all checked objective values match within tol={tol:.1e} (max diff {max_diff:.2e})."
+        )
+    else:
+        reasons = []
+        if not exact_sequence_match:
+            reasons.append(f"DNA set/order differs (missing={len(missing_dnas)}, extra={len(extra_dnas)})")
+        if mismatches:
+            reasons.append(f"{len(mismatches)} objective/ranking mismatch(es)")
+        if hash_mismatches:
+            reasons.append(f"{len(hash_mismatches)} dataset/motif hash change(s)")
+        summary = f"Run `{saved.get('run_id')}` is NOT strictly identical: {'; '.join(reasons)}."
+
+    return ReproducibilityReport(
+        run_id=str(saved.get("run_id", "")),
+        reproduced_run_id=new_res.run_id,
+        reproducible=reproducible,
+        summary=summary,
+        saved_candidate_count=len(saved_dnas),
+        reproduced_candidate_count=len(new_dnas),
+        shared_dna_count=len(saved_set & new_set),
+        exact_sequence_match=exact_sequence_match,
+        missing_dnas=missing_dnas,
+        extra_dnas=extra_dnas,
+        max_objective_diff=max_diff,
+        objective_mismatches=mismatches,
+        hash_mismatches=hash_mismatches,
+        tolerance=tol,
+        execution_time_s=float(new_res.timings_s.get("total", 0.0)),
+    )

@@ -7,7 +7,7 @@ from services.benchmark import (
     export_benchmark_csv,
     run_benchmark,
 )
-from services.history import compare_runs, list_runs, load_run
+from services.history import compare_runs, list_runs, load_run, reproduce_run
 from services.pipeline import PipelineSettings, run_pipeline
 from tests.conftest import HOST
 
@@ -49,6 +49,44 @@ def test_history_persists_lists_loads_and_compares_runs(tmp_path):
     diff = compare_runs(loaded, load_run(r2.run_id, results_dir))
     assert diff["same_protein"] is True and diff["same_host"] is True
     assert "gc_min" in diff["changed_settings"]
+
+    # Check required environment versions and SHA-256 hashes (no personal absolute paths).
+    versions = loaded["versions"]
+    libs = versions["library_versions"]
+    for key in ("python", "ViennaRNA", "biopython", "scikit-learn", "pandas", "numpy"):
+        assert key in libs and libs[key] and libs[key] != "unavailable"
+    assert versions.get("codon_usage_sha256")
+    assert versions.get("codon_usage_sha256s")
+    assert versions.get("motifs_sha256")
+    assert "/Users/" not in r1.history_path.read_text(encoding="utf-8")
+
+    # Reproduce identical run from JSON record.
+    rep = reproduce_run(r1.history_path)
+    assert rep.reproducible is True
+    assert rep.exact_sequence_match is True
+    assert rep.saved_candidate_count == rep.reproduced_candidate_count == rep.shared_dna_count
+    assert rep.max_objective_diff == pytest.approx(0.0, abs=1e-12)
+    assert rep.objective_mismatches == [] and rep.hash_mismatches == []
+
+    # Mutating a saved objective value or DNA must NOT falsely classify as reproducible.
+    import copy
+    import json
+
+    tampered_score_path = tmp_path / "tampered_score.json"
+    bad_score = copy.deepcopy(loaded)
+    bad_score["candidates"][0]["scores"]["log_score"] = -999.0
+    tampered_score_path.write_text(json.dumps(bad_score), encoding="utf-8")
+    rep_bad_score = reproduce_run(tampered_score_path)
+    assert rep_bad_score.reproducible is False
+    assert rep_bad_score.objective_mismatches
+
+    tampered_dna_path = tmp_path / "tampered_dna.json"
+    bad_dna = copy.deepcopy(loaded)
+    bad_dna["candidates"][0]["dna"] = "ATG" * 10
+    tampered_dna_path.write_text(json.dumps(bad_dna), encoding="utf-8")
+    rep_bad_dna = reproduce_run(tampered_dna_path)
+    assert rep_bad_dna.reproducible is False
+    assert not rep_bad_dna.exact_sequence_match
 
 
 def test_benchmark_greedy_exhaustive_dp_and_exports(tmp_path):

@@ -8,11 +8,11 @@ persistence.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
-from typing import Any, Optional, Union
+from typing import Any, Callable, Optional, Union
 import uuid
 
 from core.candidate_manager import Candidate, CandidateManager, SelectionReport
@@ -21,7 +21,14 @@ from core.codon_usage import CodonUsageTable, load_project_hosts
 from core.dp_optimizer import DPResult, DPSettings, optimize
 from core.motif_detector import Motif, MotifDetector, load_motifs, parse_custom_motifs
 from core.sequence_evaluator import EvaluationSettings, evaluate_candidates
-from core.validator import STOP, ValidationResult, validate_genetic_code, validate_protein
+from core.validator import (
+    DEFAULT_MAX_PROTEIN_LENGTH,
+    STOP,
+    ValidationResult,
+    normalize_sequence,
+    validate_genetic_code,
+    validate_protein,
+)
 from ml import model_validator as mv
 from ml.feature_extractor import FeatureExtractor
 from ml.ml_scorer import ModelStatus, annotate_with_ml, load_scorer, model_status
@@ -51,11 +58,83 @@ PIPELINE_RANKING_OBJECTIVES = (
     "ml_score",
 )
 
+OPTIMIZATION_PRESETS = ("Exact", "Balanced", "Fast")
+EXACT_PRESET_MAX_AA = 25
+
+
+@dataclass(frozen=True)
+class PresetSpec:
+    name: str
+    archive_limit: Optional[int]
+    five_prime_prefix_limit: Optional[int]
+    pool_limit: int
+    description: str
+
+
+PRESET_SPECS: dict[str, PresetSpec] = {
+    "Exact": PresetSpec(
+        name="Exact",
+        archive_limit=None,
+        five_prime_prefix_limit=None,
+        pool_limit=10_000,
+        description="Uncapped DP archives and 5' prefixes (exact Pareto front on short proteins <= 25 aa).",
+    ),
+    "Balanced": PresetSpec(
+        name="Balanced",
+        archive_limit=50,
+        five_prime_prefix_limit=2000,
+        pool_limit=200,
+        description="Default balanced search caps (archive_limit=50, 5' limit=2000, pool_limit=200).",
+    ),
+    "Fast": PresetSpec(
+        name="Fast",
+        archive_limit=15,
+        five_prime_prefix_limit=400,
+        pool_limit=60,
+        description="Tighter search caps for rapid exploration on long proteins (archive_limit=15, 5' limit=400, pool=60).",
+    ),
+}
+
+
+def suggest_preset(protein_or_length: Union[str, int]) -> str:
+    """Suggest an optimization preset ('Exact', 'Balanced', or 'Fast') from protein length."""
+    if isinstance(protein_or_length, int):
+        length_aa = protein_or_length
+    else:
+        from core.validator import normalize_sequence
+
+        prot = normalize_sequence(str(protein_or_length)).rstrip(STOP)
+        length_aa = len(prot)
+    if length_aa <= 15:
+        return "Exact"
+    if length_aa <= 150:
+        return "Balanced"
+    return "Fast"
+
+
+def apply_preset(preset: str, settings: Optional["PipelineSettings"] = None) -> "PipelineSettings":
+    """Return a `PipelineSettings` updated with the named optimization preset."""
+    by_lower = {k.lower(): v for k, v in PRESET_SPECS.items()}
+    key = str(preset).strip().lower()
+    if key not in by_lower:
+        raise ValueError(f"preset must be one of {OPTIMIZATION_PRESETS}, got {preset!r}")
+    spec = by_lower[key]
+    base = settings or PipelineSettings()
+    return replace(
+        base,
+        preset=spec.name,
+        archive_limit=spec.archive_limit,
+        five_prime_prefix_limit=spec.five_prime_prefix_limit,
+        pool_limit=spec.pool_limit,
+    )
+
 
 @dataclass(frozen=True)
 class PipelineSettings:
     genetic_code_table: int = 1
     stop_policy: str = "terminal"  # "terminal" | "strip" | "reject"
+    allow_nucleotide_like: bool = False
+    max_protein_length: Optional[int] = DEFAULT_MAX_PROTEIN_LENGTH
     gc_min: float = 40.0
     gc_max: float = 60.0
     window_size: Optional[int] = None
@@ -66,9 +145,12 @@ class PipelineSettings:
     archive_limit: Optional[int] = 50
     pool_limit: int = 200
     min_codon_distance: int = 0
-    # DP 5' RNA objective (~30 nt opening region)
+    preset: Optional[str] = None
+    # DP 5' RNA objective (~30 nt opening region) and optional second host
+    second_host: Optional[str] = None
     use_five_prime_dp_objective: bool = True
     five_prime_nt: int = 30
+    five_prime_leader: str = ""
     five_prime_prefix_limit: Optional[int] = 2000
     # Motifs
     motifs_enabled: bool = True
@@ -82,6 +164,8 @@ class PipelineSettings:
     rna_mfe_per_nt_max: Optional[float] = None
     rna_softness: float = 0.1
     rna_ensemble: bool = False
+    rna_parallel: bool = True
+    rna_top_n: Optional[int] = None
     # Optional ML scoring (never modifies codons or overrides hard constraints)
     ml_enabled: bool = True
     ml_allow_out_of_domain: bool = False
@@ -101,6 +185,22 @@ class PipelineSettings:
     metadata_path: Optional[Path] = None
 
     def __post_init__(self) -> None:
+        if self.preset is not None:
+            by_lower = {k.lower(): v for k, v in PRESET_SPECS.items()}
+            key = str(self.preset).strip().lower()
+            if key not in by_lower:
+                raise ValueError(f"preset must be one of {OPTIMIZATION_PRESETS}, got {self.preset!r}")
+            spec = by_lower[key]
+            object.__setattr__(self, "preset", spec.name)
+            # When constructed as PipelineSettings(preset='Exact'|'Fast'), apply preset caps unless customized.
+            if (self.archive_limit, self.pool_limit, self.five_prime_prefix_limit) == (50, 200, 2000) and spec.name != "Balanced":
+                object.__setattr__(self, "archive_limit", spec.archive_limit)
+                object.__setattr__(self, "pool_limit", spec.pool_limit)
+                object.__setattr__(self, "five_prime_prefix_limit", spec.five_prime_prefix_limit)
+        if self.second_host is not None and not str(self.second_host).strip():
+            raise ValueError("second_host must be non-empty or None")
+        if self.max_protein_length is not None and self.max_protein_length < 1:
+            raise ValueError(f"max_protein_length must be >= 1 or None, got {self.max_protein_length!r}")
         validate_genetic_code(self.genetic_code_table)
         if not 0 <= self.gc_min <= self.gc_max <= 100:
             raise ValueError(f"GC interval must satisfy 0 <= min <= max <= 100, got [{self.gc_min}, {self.gc_max}]")
@@ -123,6 +223,9 @@ class PipelineSettings:
             raise ValueError("min_codon_distance must be >= 0")
         if self.five_prime_nt < 3:
             raise ValueError("five_prime_nt must be >= 3")
+        object.__setattr__(
+            self, "five_prime_leader", rna_structure.validate_five_prime_leader(self.five_prime_leader)
+        )
         # Validate nested settings upfront so errors surface immediately.
         RNASettings(
             enabled=self.rna_enabled,
@@ -131,7 +234,10 @@ class PipelineSettings:
             mfe_per_nt_max=self.rna_mfe_per_nt_max,
             softness=self.rna_softness,
             five_prime_nt=self.five_prime_nt,
+            five_prime_leader=self.five_prime_leader,
             ensemble=self.rna_ensemble,
+            parallel=self.rna_parallel,
+            top_n=self.rna_top_n,
         )
         RankingSettings(
             objectives=self.ranking_objectives,
@@ -152,6 +258,9 @@ class PipelineResult:
     host: str
     genetic_code_table: int
     settings: PipelineSettings
+    second_host: Optional[str] = None
+    active_preset: str = "Balanced"
+    is_exact: bool = False
     validation: Optional[ValidationResult] = None
     dp_result: Optional[DPResult] = None
     selection_report: Optional[SelectionReport] = None
@@ -168,6 +277,76 @@ class PipelineResult:
     timings_s: dict[str, float] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     history_path: Optional[Path] = None
+
+
+@dataclass(frozen=True)
+class RuntimeEstimate:
+    length_aa: int
+    effective_pool_size: int
+    effective_rna_candidates: int
+    dp_seconds: float
+    rna_seconds: float
+    estimated_seconds: float
+    serial_rna_baseline_seconds: float
+    note: str
+
+
+def estimate_runtime(
+    protein_or_length: Union[str, int],
+    settings: Optional[PipelineSettings] = None,
+) -> RuntimeEstimate:
+    """Estimate pipeline runtime from sequence length, pool size, and RNA settings.
+
+    Calibrated as approximate machine-dependent estimates against reference serial benchmarks
+    (200 candidates): 30 aa ~ 3 s, 60 aa ~ 11 s, 238 aa ~ 108 s.
+    """
+    cfg = settings or PipelineSettings()
+    if isinstance(protein_or_length, int):
+        length_aa = max(1, protein_or_length)
+    else:
+        length_aa = max(1, len(normalize_sequence(str(protein_or_length)).rstrip(STOP)))
+
+    pool_n = max(1, cfg.pool_limit)
+    archive_factor = 1.0 if cfg.archive_limit is None else max(0.35, min(2.0, cfg.archive_limit / 50.0))
+    dp_s = (0.0025 * length_aa + (0.45 if cfg.use_five_prime_dp_objective else 0.05)) * archive_factor
+
+    if not cfg.rna_enabled:
+        return RuntimeEstimate(
+            length_aa=length_aa,
+            effective_pool_size=pool_n,
+            effective_rna_candidates=0,
+            dp_seconds=round(dp_s, 2),
+            rna_seconds=0.0,
+            estimated_seconds=round(dp_s, 2),
+            serial_rna_baseline_seconds=0.0,
+            note="Approximate machine-dependent estimate (RNA folding disabled); not a guaranteed runtime.",
+        )
+
+    eff_rna_n = min(pool_n, cfg.rna_top_n) if cfg.rna_top_n is not None else pool_n
+    # Empirical serial ViennaRNA scaling across (30 aa ~3s, 60 aa ~11s, 238 aa ~108s) at 200 candidates.
+    serial_total_200 = 10.5 * ((length_aa / 60.0) ** 1.70)
+    serial_rna_s = serial_total_200 * (eff_rna_n / 200.0)
+    if cfg.rna_window is not None and cfg.rna_window < 3 * length_aa:
+        serial_rna_s *= max(0.05, (cfg.rna_window / (3.0 * length_aa)) ** 1.70)
+    if cfg.rna_ensemble:
+        serial_rna_s *= 3.0
+
+    parallel_divisor = 4.0 if (cfg.rna_parallel and eff_rna_n >= 4) else 1.0
+    rna_s = serial_rna_s / parallel_divisor
+    total_s = dp_s + rna_s
+    return RuntimeEstimate(
+        length_aa=length_aa,
+        effective_pool_size=pool_n,
+        effective_rna_candidates=eff_rna_n,
+        dp_seconds=round(dp_s, 2),
+        rna_seconds=round(rna_s, 2),
+        estimated_seconds=round(total_s, 2),
+        serial_rna_baseline_seconds=round(dp_s + serial_rna_s, 2),
+        note=(
+            "Approximate machine-dependent estimate (not a guaranteed runtime); "
+            "serial 200-candidate baseline anchors: 30 aa ~3 s, 60 aa ~11 s, 238 aa ~108 s."
+        ),
+    )
 
 
 def available_hosts(
@@ -267,6 +446,7 @@ def run_pipeline(
     protein: str,
     host: str = "Escherichia coli K-12",
     settings: Optional[PipelineSettings] = None,
+    progress_callback: Optional[Callable[[str, int, int], None]] = None,
 ) -> PipelineResult:
     """Execute the full MOCOUDPSGD codon optimization pipeline."""
     t_start = perf_counter()
@@ -295,6 +475,8 @@ def run_pipeline(
         table_id=settings.genetic_code_table,
         stop_policy=settings.stop_policy,
         record_id=settings.record_id,
+        allow_nucleotide_like=settings.allow_nucleotide_like,
+        max_length=settings.max_protein_length,
     )
     timings["validation"] = perf_counter() - t0
     result.validation = val
@@ -307,6 +489,35 @@ def run_pipeline(
 
     target_protein = val.protein_with_stop
     result.protein = target_protein
+
+    coding_aa = len(target_protein.rstrip(STOP))
+    effective_settings = settings
+    if settings.preset == "Exact" and coding_aa > EXACT_PRESET_MAX_AA:
+        balanced = PRESET_SPECS["Balanced"]
+        effective_settings = replace(
+            settings,
+            preset="Balanced",
+            archive_limit=balanced.archive_limit,
+            five_prime_prefix_limit=balanced.five_prime_prefix_limit,
+            pool_limit=balanced.pool_limit,
+        )
+        result.warnings.append(
+            f"Exact preset is only feasible up to {EXACT_PRESET_MAX_AA} aa (input has {coding_aa} aa); "
+            "switched to Balanced bounded caps, so results are approximate."
+        )
+        result.active_preset = "Balanced (fallback from Exact)"
+    elif settings.preset is not None:
+        result.active_preset = settings.preset
+    elif (settings.archive_limit, settings.pool_limit, settings.five_prime_prefix_limit) == (50, 200, 2000):
+        result.active_preset = "Balanced"
+    elif settings.archive_limit is None and settings.five_prime_prefix_limit is None and settings.pool_limit >= 10_000:
+        result.active_preset = "Exact"
+    elif (settings.archive_limit, settings.pool_limit, settings.five_prime_prefix_limit) == (15, 60, 400):
+        result.active_preset = "Fast"
+    else:
+        result.active_preset = "Custom"
+    settings = effective_settings
+    result.settings = settings
 
     # 2 & 3. Validate host organism and retrieve codon usage table.
     t0 = perf_counter()
@@ -322,6 +533,27 @@ def run_pipeline(
         return result
     result.host = usage.host
     result.warnings.extend(usage.warnings)
+
+    second_usage: Optional[CodonUsageTable] = None
+    if settings.second_host is not None:
+        try:
+            second_usage, _ = _resolve_host_table(
+                settings.second_host, settings.codon_usage_path, settings.hosts_dir, settings.genetic_code_table
+            )
+        except ValueError as exc:
+            result.errors.append(f"invalid second_host: {exc}")
+            timings["host_lookup"] = perf_counter() - t0
+            timings["total"] = perf_counter() - t_start
+            result.timings_s = timings
+            return result
+        if second_usage.host.strip().lower() == usage.host.strip().lower():
+            result.errors.append(f"second_host must differ from primary host ({usage.host!r})")
+            timings["host_lookup"] = perf_counter() - t0
+            timings["total"] = perf_counter() - t_start
+            result.timings_s = timings
+            return result
+        result.second_host = second_usage.host
+        result.warnings.extend(second_usage.warnings)
 
     try:
         detector, motifs_path_used = _build_motif_detector(settings)
@@ -344,6 +576,8 @@ def run_pipeline(
             result.warnings.append(
                 f"5' RNA DP objective skipped ({rna_stat.message}); running DP with codon usage and rare-codon objectives only"
             )
+    if second_usage is not None:
+        dp_objectives.append("log_score_host2")
 
     dp_settings = DPSettings(
         gc_min=settings.gc_min,
@@ -355,10 +589,12 @@ def run_pipeline(
         min_relative_adaptiveness=settings.min_relative_adaptiveness,
         rare_threshold=settings.rare_threshold,
         objectives=tuple(dp_objectives),
+        second_host=second_usage.host if second_usage is not None else None,
         five_prime_nt=settings.five_prime_nt,
+        five_prime_leader=settings.five_prime_leader,
         five_prime_prefix_limit=settings.five_prime_prefix_limit,
     )
-    dp_res = optimize(target_protein, usage, detector, dp_settings)
+    dp_res = optimize(target_protein, usage, detector, dp_settings, second_usage=second_usage)
     timings["dp_optimization"] = perf_counter() - t0
     result.dp_result = dp_res
     for msg in dp_res.messages:
@@ -383,6 +619,11 @@ def run_pipeline(
     mgr.add_labels(dp_res.labels)
     selected = mgr.select()
     result.selection_report = mgr.report
+    if mgr.truncated:
+        result.warnings.append(
+            f"candidate pool limit ({settings.pool_limit}) dropped "
+            f"{mgr.report.pool_size - mgr.report.selected} candidate(s); results are approximate"
+        )
     timings["backtracking"] = perf_counter() - t0
 
     # 6-12. Hard-constraint verification, translation check, RNA generation & ViennaRNA folding.
@@ -396,9 +637,15 @@ def run_pipeline(
         mfe_per_nt_max=settings.rna_mfe_per_nt_max,
         softness=settings.rna_softness,
         five_prime_nt=settings.five_prime_nt,
+        five_prime_leader=settings.five_prime_leader,
         ensemble=settings.rna_ensemble,
+        parallel=settings.rna_parallel,
+        top_n=settings.rna_top_n,
     )
-    valid, rejected = evaluate_candidates(selected, usage, detector, eval_settings, rna_settings=rna_cfg)
+    rna_cb = (lambda done, total: progress_callback("rna_folding", done, total)) if progress_callback else None
+    valid, rejected = evaluate_candidates(
+        selected, usage, detector, eval_settings, rna_settings=rna_cfg, progress_callback=rna_cb
+    )
 
     # Explicit translation verification & RNA sequence generation for every valid candidate.
     verified_valid: list[Candidate] = []
@@ -415,6 +662,11 @@ def run_pipeline(
             continue
         rna_seq = dna_to_rna(c.dna)
         c.flags["rna_sequence"] = rna_seq
+        if second_usage is not None:
+            c.scores["log_score_host2"] = second_usage.score_dna(c.dna)
+            c.scores["usage_suitability_host2"] = second_usage.usage_suitability(c.dna)
+            c.scores["cai_host2"] = second_usage.cai(c.dna)
+            c.flags["second_host"] = second_usage.host
         result.rna_sequences[c.id] = rna_seq
         verified_valid.append(c)
 
@@ -443,8 +695,11 @@ def run_pipeline(
 
     # 15 & 16. Final multi-objective ranking & Pareto front generation.
     t0 = perf_counter()
+    effective_rank_objectives = settings.ranking_objectives
+    if second_usage is not None and "log_score_host2" not in effective_rank_objectives:
+        effective_rank_objectives = (*effective_rank_objectives, "log_score_host2")
     rank_cfg = RankingSettings(
-        objectives=settings.ranking_objectives,
+        objectives=effective_rank_objectives,
         weights=settings.ranking_weights,
         sort_by=settings.sort_by,
         min_codon_distance=settings.min_codon_distance,
@@ -460,6 +715,13 @@ def run_pipeline(
     result.final_ranking = final_ranking
     result.candidates = ranking_res.ranked
     result.pareto_front = ranking_res.front
+    result.is_exact = bool(
+        limits.exact_search
+        and not dp_res.approximate
+        and not mgr.truncated
+        and ranking_res.removed_by_diversity == 0
+        and (settings.top_k is None or len(ranking_res.ranked) == len(verified_valid))
+    )
     result.rejected = rejected
     result.notes.extend(ranking_res.notes)
     if ranking_res.statement:
@@ -474,10 +736,30 @@ def run_pipeline(
 
     # 17. Reproducibility metadata & history saving.
     usage_path = Path(settings.codon_usage_path) if settings.codon_usage_path else DEFAULT_CODON_USAGE_PATH
+    hosts_dir_path = Path(settings.hosts_dir) if settings.hosts_dir else (usage_path.parent / "hosts")
+    codon_usage_hashes: dict[str, Optional[str]] = {
+        mv.to_project_relative_path(usage_path, PROJECT_ROOT): history_service.file_sha256(usage_path)
+    }
+    if hosts_dir_path.is_dir():
+        for hp in sorted(hosts_dir_path.glob("*.csv")):
+            codon_usage_hashes[mv.to_project_relative_path(hp, PROJECT_ROOT)] = history_service.file_sha256(hp)
+
     result.metadata = {
-        "codon_usage_path": str(usage_path),
+        "host": result.host,
+        "second_host": result.second_host,
+        "active_preset": result.active_preset,
+        "is_exact": result.is_exact,
+        "five_prime_leader": settings.five_prime_leader,
+        "five_prime_region_folded": (
+            f"upstream five_prime_leader ({len(settings.five_prime_leader)} nt) + coding[0:{settings.five_prime_nt}]"
+            if settings.five_prime_leader
+            else f"coding[0:{settings.five_prime_nt}]"
+        ),
+        "git_commit": history_service.collect_git_commit(PROJECT_ROOT),
+        "codon_usage_path": mv.to_project_relative_path(usage_path, PROJECT_ROOT),
         "codon_usage_sha256": history_service.file_sha256(usage_path),
-        "motifs_path": str(motifs_path_used) if motifs_path_used else None,
+        "codon_usage_sha256s": codon_usage_hashes,
+        "motifs_path": mv.to_project_relative_path(motifs_path_used, PROJECT_ROOT) if motifs_path_used else None,
         "motifs_sha256": history_service.file_sha256(motifs_path_used) if motifs_path_used else None,
         "ml_model_version": ml_stat.model_version,
         "ml_model_type": ml_stat.model_type,

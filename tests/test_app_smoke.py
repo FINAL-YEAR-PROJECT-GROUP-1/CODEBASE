@@ -34,6 +34,7 @@ def test_streamlit_app_navigates_sections_and_runs_demo_optimization(tmp_path, m
     assert at.session_state["last_result"].ok
 
     for section in (
+        "Batch Optimization",
         "Optimization Results",
         "Candidate Comparison",
         "ML Status",
@@ -43,3 +44,18 @@ def test_streamlit_app_navigates_sections_and_runs_demo_optimization(tmp_path, m
     ):
         at.sidebar.radio[0].set_value(section).run()
         assert not at.exception, f"Section {section!r} raised exception: {at.exception}"
+
+
+def test_streamlit_dna_input_disables_run_until_confirmed():
+    at = AppTest.from_file(APP_PATH, default_timeout=20)
+    at.run()
+    at.sidebar.radio[0].set_value("Optimize (Input & Settings)").run()
+    assert not at.exception
+    at.text_area[0].set_value("ACGTACGTACGT").run()
+    run_btn = [b for b in at.button if "Run Multi-Objective Optimization" in b.label][0]
+    assert run_btn.disabled is True
+    confirm_boxes = [c for c in at.checkbox if "I confirm this A/C/G/T-only sequence" in c.label]
+    assert confirm_boxes
+    confirm_boxes[0].set_value(True).run()
+    run_btn_after = [b for b in at.button if "Run Multi-Objective Optimization" in b.label][0]
+    assert run_btn_after.disabled is False

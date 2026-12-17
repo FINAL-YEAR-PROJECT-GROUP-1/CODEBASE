@@ -18,10 +18,24 @@ import streamlit as st
 from core.candidate_manager import Candidate
 from core.csv_schemas import validate_csv
 from core.motif_detector import list_categories
-from core.validator import available_genetic_codes, parse_fasta, validate_protein
+from core.validator import (
+    DEFAULT_MAX_PROTEIN_LENGTH,
+    available_genetic_codes,
+    parse_fasta,
+    validate_protein,
+)
 from ml import model_validator as mv
-from ml.ml_scorer import model_status
+from ml.ml_scorer import check_ml_applicability, model_status
+from ml.prepare_dataset import manual_dataset_instructions
 from services import rna_structure
+from services.batch import (
+    BatchResult,
+    batch_results_dataframe,
+    export_batch_csv,
+    load_batch_csv,
+    load_batch_fasta,
+    run_batch,
+)
 from services.benchmark import (
     DEFAULT_BENCHMARK_CSV,
     DEFAULT_BENCHMARK_PROTEINS,
@@ -31,16 +45,20 @@ from services.benchmark import (
     run_benchmark,
 )
 from services.exporter import export_csv, export_fasta, format_blocks
-from services.history import build_run_record, compare_runs, list_runs
+from services.history import build_run_record, compare_runs, list_runs, reproduce_run
 from services.pipeline import (
     DEFAULT_DATA_DIR,
     DEFAULT_MOTIFS_PATH,
     DEFAULT_RESULTS_DIR,
+    OPTIMIZATION_PRESETS,
     PIPELINE_RANKING_OBJECTIVES,
+    PRESET_SPECS,
     PipelineResult,
     PipelineSettings,
     available_hosts,
+    estimate_runtime,
     run_pipeline,
+    suggest_preset,
 )
 
 DEMO_PROTEIN = "MKTAYIAKQR"
@@ -49,6 +67,7 @@ MAX_UPLOAD_BYTES = 1_000_000  # safe upload size guard (N10)
 SECTIONS = (
     "Dashboard",
     "Optimize (Input & Settings)",
+    "Batch Optimization",
     "Optimization Results",
     "Candidate Comparison",
     "ML Status",
@@ -87,6 +106,10 @@ def _candidates_to_dataframe(candidates: list[Candidate], rna_sequences: dict[st
             "usage_suitability": c.scores.get("usage_suitability"),
             "cai": c.scores.get("cai"),
             "log_score": c.log_score,
+            "second_host": c.flags.get("second_host"),
+            "log_score_host2": c.scores.get("log_score_host2"),
+            "usage_suitability_host2": c.scores.get("usage_suitability_host2"),
+            "cai_host2": c.scores.get("cai_host2"),
             "rare_codons": c.rare_codons,
             "gc_percent": c.gc_percent,
             "gc_suitability": c.scores.get("gc_suitability"),
@@ -119,6 +142,10 @@ def _history_run_to_dataframe(run: dict[str, Any]) -> pd.DataFrame:
             "usage_suitability": scores.get("usage_suitability"),
             "cai": scores.get("cai"),
             "log_score": c.get("log_score"),
+            "second_host": flags.get("second_host"),
+            "log_score_host2": scores.get("log_score_host2"),
+            "usage_suitability_host2": scores.get("usage_suitability_host2"),
+            "cai_host2": scores.get("cai_host2"),
             "rare_codons": c.get("rare_codons"),
             "gc_percent": c.get("gc_percent"),
             "gc_suitability": scores.get("gc_suitability"),
@@ -142,6 +169,8 @@ def _init_state() -> None:
         st.session_state["protein_input"] = DEMO_PROTEIN
     if "benchmark_report" not in st.session_state:
         st.session_state["benchmark_report"] = None
+    if "last_batch_result" not in st.session_state:
+        st.session_state["last_batch_result"] = None
 
 
 def _render_dashboard() -> None:
@@ -194,6 +223,14 @@ def _render_dashboard() -> None:
             st.warning(f"ML pipeline implemented; biological validation incomplete ({ml_stat.message}).")
         data_rep = validate_csv(DEFAULT_DATA_DIR / "ml_training_data.csv", "ml_training_data")
         st.caption(f"Training dataset rows: {data_rep.row_count:,} (`data/ml_training_data.csv`)")
+
+    st.subheader("Scientific Scope & Known Limitations (`LIMITATIONS.md`)")
+    lim_path = Path(__file__).resolve().parent / "LIMITATIONS.md"
+    with st.expander("View Scientific Assumptions, ML Domain, Runtime & Validation Limitations", expanded=False):
+        if lim_path.is_file():
+            st.markdown(lim_path.read_text(encoding="utf-8"))
+        else:
+            st.info("See `LIMITATIONS.md` in the repository root for documented scientific and computational limitations.")
 
     if runs:
         st.subheader("Recent Optimization Runs")
@@ -248,6 +285,14 @@ def _render_optimize_page() -> None:
         host_names = sorted(hosts)
         default_host_idx = host_names.index("Escherichia coli K-12") if "Escherichia coli K-12" in host_names else 0
         host = st.selectbox("Target Host Organism", host_names, index=default_host_idx)
+        second_options = ("None (single-host)",) + tuple(h for h in host_names if h != host)
+        second_host_choice = st.selectbox(
+            "Optional Secondary Host Organism (Dual-Host Trade-off)",
+            second_options,
+            index=0,
+            help="Disabled by default. When set, adds independent second-host log_score_host2 objective to DP and ranking.",
+        )
+        second_host = None if second_host_choice == "None (single-host)" else second_host_choice
 
         c_code, c_stop = st.columns(2)
         code_ids = list(codes.keys())
@@ -258,18 +303,54 @@ def _render_optimize_page() -> None:
             format_func=lambda tid: f"{tid}: {codes[tid]}",
         )
         stop_policy = c_stop.selectbox("Stop Codon Policy", ("terminal", "strip", "reject"), index=0)
+        max_protein_length = int(
+            st.number_input(
+                "Max Protein Length Guard (aa)",
+                min_value=10,
+                max_value=20000,
+                value=DEFAULT_MAX_PROTEIN_LENGTH,
+                step=100,
+                help="Early validation guard before DP/RNA computation (default 1,500 aa).",
+            )
+        )
 
         # Live input validation via core/validator.py (no biological logic in UI)
         records = parse_fasta(protein_text)
         if not records:
             st.warning("Enter a protein sequence above to validate.")
             valid_input = False
+            allow_nucleotide_override = False
         else:
             if len(records) > 1:
                 st.info(f"FASTA contains {len(records)} records; optimizing the first record (`{records[0].id}`).")
-            val_res = validate_protein(records[0].sequence, table_id=table_id, stop_policy=stop_policy, record_id=records[0].id)
-            valid_input = val_res.ok
-            if val_res.ok:
+            allow_nucleotide_override = False
+            val_res = validate_protein(
+                records[0].sequence,
+                table_id=table_id,
+                stop_policy=stop_policy,
+                record_id=records[0].id,
+                allow_nucleotide_like=False,
+                max_length=max_protein_length,
+            )
+            if val_res.nucleotide_like:
+                st.warning(
+                    "Detected nucleotide-only input (A/C/G/T or A/C/G/U). DNA/RNA coding sequences must not be entered directly as protein."
+                )
+                allow_nucleotide_override = st.checkbox(
+                    "I confirm this A/C/G/T-only sequence is an intentional protein (not DNA/RNA) and want to proceed",
+                    value=False,
+                    key="confirm_nucleotide_like_protein",
+                )
+                val_res = validate_protein(
+                    records[0].sequence,
+                    table_id=table_id,
+                    stop_policy=stop_policy,
+                    record_id=records[0].id,
+                    allow_nucleotide_like=allow_nucleotide_override,
+                    max_length=max_protein_length,
+                )
+            valid_input = val_res.ok and (allow_nucleotide_override or not val_res.nucleotide_like)
+            if valid_input:
                 st.success(
                     f"Valid protein `{val_res.record_id}`: {len(val_res.protein)} aa"
                     + (" + terminal stop `*`" if val_res.terminal_stop else "")
@@ -305,11 +386,30 @@ def _render_optimize_page() -> None:
             custom_both = st.checkbox("Check reverse complement for custom motifs", value=False)
 
         with st.expander("DP Search, 5' RNA Structure & Post-DP Analysis", expanded=True):
-            s1, s2, s3 = st.columns(3)
-            use_archive_cap = s1.checkbox("Cap DP Archive", value=True)
-            archive_limit = int(s1.number_input("Archive Limit / State", 1, 500, 50)) if use_archive_cap else None
-            pool_limit = int(s2.number_input("Candidate Pool Limit", 10, 1000, 200))
-            min_codon_dist = int(s3.number_input("Min Codon Distance", 0, 50, 0))
+            suggested_preset = suggest_preset(val_res.protein) if valid_input else "Balanced"
+            st.caption(f"Suggested preset for sequence length: **{suggested_preset}** (manual override allowed)")
+            preset_choice = st.radio(
+                "Optimization Preset",
+                ("Exact", "Balanced", "Fast", "Custom"),
+                index=OPTIMIZATION_PRESETS.index(suggested_preset),
+                horizontal=True,
+                key=f"preset_choice_{suggested_preset}",
+            )
+            if preset_choice != "Custom":
+                pspec = PRESET_SPECS[preset_choice]
+                st.caption(f"Active Preset: **{pspec.name}** — {pspec.description}")
+                archive_limit = pspec.archive_limit
+                pool_limit = pspec.pool_limit
+                five_prime_prefix_limit = pspec.five_prime_prefix_limit
+                min_codon_dist = int(st.number_input("Min Codon Distance", 0, 50, 0))
+            else:
+                st.caption("Active Preset: **Custom** — manual search cap configuration.")
+                s1, s2, s3 = st.columns(3)
+                use_archive_cap = s1.checkbox("Cap DP Archive", value=True)
+                archive_limit = int(s1.number_input("Archive Limit / State", 1, 500, 50)) if use_archive_cap else None
+                pool_limit = int(s2.number_input("Candidate Pool Limit", 10, 10000, 200))
+                min_codon_dist = int(s3.number_input("Min Codon Distance", 0, 50, 0))
+                five_prime_prefix_limit = None  # initialized below
 
             use_5p_dp = st.checkbox(
                 "Optimize 5' mRNA Structure Inside DP (conflicting objective)",
@@ -319,9 +419,41 @@ def _render_optimize_page() -> None:
             )
             r1, r2 = st.columns(2)
             five_prime_nt = int(r1.number_input("5' Region Length (nt)", min_value=9, max_value=60, value=30, step=3))
-            five_prime_prefix_limit = int(r2.number_input("5' Prefix Beam Limit", min_value=50, max_value=10000, value=2000, step=100))
+            if preset_choice == "Custom":
+                five_prime_prefix_limit = int(r2.number_input("5' Prefix Beam Limit", min_value=50, max_value=10000, value=2000, step=100))
+            else:
+                r2.text_input("5' Prefix Beam Limit", value=str(five_prime_prefix_limit or "Unlimited"), disabled=True)
+
+            raw_leader = st.text_input(
+                "Optional Upstream 5' Leader Sequence (DNA, A/C/G/T only, max 60 nt)",
+                value="",
+                max_chars=60,
+                help=(
+                    "When provided, ViennaRNA folds (5' leader + coding[0:five_prime_nt]) transcribed to RNA "
+                    "for both DP and post-DP five_prime_mfe calculations."
+                ),
+            )
+            leader_valid = True
+            five_prime_leader = ""
+            try:
+                five_prime_leader = rna_structure.validate_five_prime_leader(raw_leader)
+                if five_prime_leader:
+                    st.caption(f"Folded 5' RNA window: leader ({len(five_prime_leader)} nt) + coding[0:{five_prime_nt}]")
+                else:
+                    st.caption(f"Folded 5' RNA window: coding[0:{five_prime_nt}]")
+            except ValueError as exc:
+                leader_valid = False
+                st.error(str(exc))
 
             rna_enabled = st.checkbox("Run Post-DP ViennaRNA Full Structure Analysis", value=rna_stat.available, disabled=not rna_stat.available)
+            rn1, rn2 = st.columns(2)
+            rna_parallel = rn1.checkbox("Parallelize Post-DP RNA Folding", value=True, disabled=not rna_enabled)
+            rna_top_cap_on = rn2.checkbox("Limit Post-DP Full RNA Folding to Top-N", value=False, disabled=not rna_enabled)
+            rna_top_n = (
+                int(rn2.number_input("Top-N Candidates to Fold", min_value=1, max_value=1000, value=30, step=5))
+                if (rna_enabled and rna_top_cap_on)
+                else None
+            )
             rna_ensemble = st.checkbox("Compute Ensemble Partition Function Metrics (slower)", value=False, disabled=not (rna_enabled and rna_stat.available))
             use_rna_target = st.checkbox("Set Target MFE/nt Interval for `rna_suitability` Objective", value=False, disabled=not rna_enabled)
             if use_rna_target:
@@ -329,22 +461,69 @@ def _render_optimize_page() -> None:
             else:
                 mfe_min, mfe_max = None, None
 
-        with st.expander("ML Scoring & Final Ranking Preferences", expanded=False):
+        with st.expander("ML Scoring & Final Ranking Preferences", expanded=True):
             ml_enabled = st.checkbox("Enable Post-DP ML Expression Scoring", value=ml_stat.available, disabled=not ml_stat.available)
             ml_ood = st.checkbox("Allow Out-of-Domain ML Predictions in Ranking", value=False, disabled=not ml_enabled)
+            preview_len_ml = len(val_res.protein) if valid_input else max(1, len(records[0].sequence)) if records else 10
+            ml_app = check_ml_applicability(
+                preview_len_ml,
+                host,
+                ml_enabled=ml_enabled,
+                allow_out_of_domain=ml_ood,
+            )
+            domain_label = (
+                f"[{ml_app.domain_min_aa}, {ml_app.domain_max_aa}] aa"
+                if ml_app.domain_min_aa is not None and ml_app.domain_max_aa is not None
+                else "Unavailable"
+            )
+            st.markdown(
+                f"**Pre-Run ML Applicability:** Model present: `{'Yes' if ml_app.model_exists else 'No'}` | "
+                f"Host `{host}` supported: `{'Yes' if ml_app.host_supported else 'No'}` | "
+                f"Length `{ml_app.protein_length_aa} aa` in domain {domain_label}: "
+                f"`{'Yes' if ml_app.length_in_domain else ('No' if ml_app.length_in_domain is False else 'N/A')}`"
+            )
+            if ml_app.action == "execute":
+                st.success(f"ML Status: Will Execute — {ml_app.reason}")
+            elif ml_app.action == "execute_raw_only_out_of_domain":
+                st.warning(f"ML Status: Raw-Only (`ml_score` skipped in ranking) — {ml_app.reason}")
+            else:
+                st.info(f"ML Status: Will Be Skipped — {ml_app.reason}")
             sort_by = st.radio("Final Ranking Mode", ("pareto", "weighted"), horizontal=True)
-            w_cols = st.columns(len(PIPELINE_RANKING_OBJECTIVES))
+            w_objs = (*PIPELINE_RANKING_OBJECTIVES, "log_score_host2") if second_host else PIPELINE_RANKING_OBJECTIVES
+            w_cols = st.columns(len(w_objs))
             weights = {}
-            for col, obj_name in zip(w_cols, PIPELINE_RANKING_OBJECTIVES):
+            for col, obj_name in zip(w_cols, w_objs):
                 weights[obj_name] = float(col.number_input(f"W: {obj_name}", min_value=0.0, max_value=10.0, value=1.0, step=0.5))
 
     st.divider()
-    run_btn = st.button("Run Multi-Objective Optimization", type="primary", use_container_width=True, disabled=not valid_input)
+    preview_len = len(val_res.protein) if valid_input else max(1, len(records[0].sequence)) if records else 10
+    est = estimate_runtime(
+        preview_len,
+        PipelineSettings(
+            archive_limit=archive_limit,
+            pool_limit=pool_limit,
+            five_prime_prefix_limit=five_prime_prefix_limit,
+            use_five_prime_dp_objective=use_5p_dp,
+            rna_enabled=rna_enabled,
+            rna_parallel=rna_parallel,
+            rna_top_n=rna_top_n,
+            rna_ensemble=rna_ensemble,
+        ),
+    )
+    st.caption(
+        f"Estimated runtime: **~{est.estimated_seconds:.1f} s** "
+        f"(DP ~{est.dp_seconds:.2f} s + RNA folding ~{est.rna_seconds:.1f} s for up to {est.effective_rna_candidates} candidates; "
+        f"{est.note})"
+    )
+    run_btn = st.button("Run Multi-Objective Optimization", type="primary", use_container_width=True, disabled=not (valid_input and leader_valid))
     if run_btn:
         try:
             settings = PipelineSettings(
                 genetic_code_table=table_id,
                 stop_policy=stop_policy,
+                allow_nucleotide_like=allow_nucleotide_override,
+                max_protein_length=max_protein_length,
+                second_host=second_host,
                 gc_min=gc_min,
                 gc_max=gc_max,
                 window_size=window_size,
@@ -355,8 +534,10 @@ def _render_optimize_page() -> None:
                 archive_limit=archive_limit,
                 pool_limit=pool_limit,
                 min_codon_distance=min_codon_dist,
+                preset=None if preset_choice == "Custom" else preset_choice,
                 use_five_prime_dp_objective=use_5p_dp,
                 five_prime_nt=five_prime_nt,
+                five_prime_leader=five_prime_leader,
                 five_prime_prefix_limit=five_prime_prefix_limit,
                 motifs_enabled=motifs_enabled,
                 motif_categories=tuple(selected_cats) if selected_cats else None,
@@ -366,6 +547,8 @@ def _render_optimize_page() -> None:
                 rna_mfe_per_nt_min=mfe_min,
                 rna_mfe_per_nt_max=mfe_max,
                 rna_ensemble=rna_ensemble,
+                rna_parallel=rna_parallel,
+                rna_top_n=rna_top_n,
                 ml_enabled=ml_enabled,
                 ml_allow_out_of_domain=ml_ood,
                 ranking_weights=weights,
@@ -374,8 +557,16 @@ def _render_optimize_page() -> None:
                 save_history=True,
                 results_dir=DEFAULT_RESULTS_DIR,
             )
+            progress_bar = st.progress(0.0, text="Starting optimization...")
+
+            def _on_progress(stage: str, done: int, total: int) -> None:
+                if total > 0:
+                    frac = min(1.0, max(0.0, done / total))
+                    progress_bar.progress(frac, text=f"{stage}: {done}/{total} candidates folded")
+
             with st.spinner("Running DP optimization, constraint verification, ViennaRNA folding, and Pareto ranking..."):
-                res = run_pipeline(records[0].sequence, host=host, settings=settings)
+                res = run_pipeline(records[0].sequence, host=host, settings=settings, progress_callback=_on_progress)
+            progress_bar.empty()
             st.session_state["last_result"] = res
             if res.ok:
                 st.success(
@@ -404,7 +595,7 @@ def _render_results_page() -> None:
         return
 
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Host", res.host)
+    m1.metric("Host", res.host if not res.second_host else f"{res.host} + {res.second_host}")
     m2.metric("Protein Length", f"{len(res.protein.rstrip('*'))} aa")
     m3.metric("Valid Candidates", len(res.candidates))
     m4.metric("Pareto Front", len(res.pareto_front))
@@ -412,11 +603,12 @@ def _render_results_page() -> None:
 
     st.markdown(f"**Original Validated Protein:** `{res.protein}`")
     if res.dp_result is not None:
+        mode_label = "Exact (uncapped)" if res.is_exact else "Approximate (bounded)"
         st.caption(
+            f"Preset: {res.active_preset} | Mode: {mode_label} | "
             f"Search space: {res.dp_result.search_space:,} | States explored: {res.dp_result.stats.states_explored:,} | "
             f"Transitions pruned: {res.dp_result.stats.pruned_total:,} (motif={res.dp_result.stats.pruned_motif}, "
-            f"GC={res.dp_result.stats.pruned_gc}, window={res.dp_result.stats.pruned_window}) | "
-            f"Mode: {'Approximate (bounded)' if res.dp_result.approximate else 'Exact'}"
+            f"GC={res.dp_result.stats.pruned_gc}, window={res.dp_result.stats.pruned_window})"
         )
 
     for w in res.warnings:
@@ -428,9 +620,10 @@ def _render_results_page() -> None:
     show_cols = [
         c for c in (
             "rank", "candidate_id", "pareto_front", "pareto_rank", "usage_suitability", "cai",
+            "usage_suitability_host2", "cai_host2", "log_score_host2",
             "gc_percent", "rna_mfe", "five_prime_mfe", "five_prime_paired_fraction",
             "ml_score", "ml_confidence", "weighted_score", "valid",
-        ) if c in df.columns
+        ) if c in df.columns and bool(df[c].notna().any())
     ]
     st.dataframe(df[show_cols], use_container_width=True, hide_index=True)
 
@@ -475,14 +668,20 @@ def _render_comparison_page() -> None:
     st.subheader("Interactive Pareto Front & Trade-Off Explorer")
     numeric_cols = [
         c for c in (
-            "usage_suitability", "five_prime_mfe", "rna_mfe", "gc_suitability",
+            "usage_suitability", "five_prime_mfe", "log_score_host2", "usage_suitability_host2",
+            "cai_host2", "log_score", "rna_mfe", "gc_suitability",
             "gc_percent", "cai", "five_prime_paired_fraction", "ml_score", "weighted_score",
         )
         if c in df.columns and bool(df[c].notna().any())
     ]
     ax1, ax2 = st.columns(2)
     x_axis = ax1.selectbox("X Axis", numeric_cols, index=0)
-    default_y = numeric_cols.index("five_prime_mfe") if "five_prime_mfe" in numeric_cols else min(1, len(numeric_cols) - 1)
+    if "usage_suitability_host2" in numeric_cols:
+        default_y = numeric_cols.index("usage_suitability_host2")
+    elif "five_prime_mfe" in numeric_cols:
+        default_y = numeric_cols.index("five_prime_mfe")
+    else:
+        default_y = min(1, len(numeric_cols) - 1)
     y_axis = ax2.selectbox("Y Axis", numeric_cols, index=default_y)
 
     fig_pareto = px.scatter(
@@ -543,7 +742,15 @@ def _render_ml_status_page() -> None:
     if not stat.available:
         st.warning("ML pipeline implemented; biological validation incomplete.")
         st.info(stat.message)
-        st.markdown(f"- **Dataset file:** `data/ml_training_data.csv` ({data_rep.row_count} rows)")
+        dl = manual_dataset_instructions()
+        st.markdown(
+            f"- **Dataset file:** `data/ml_training_data.csv` ({data_rep.row_count} rows)\n"
+            f"- **Expected Model File:** `models/codon_ml_model.joblib` + `models/model_metadata.json`\n"
+            f"- **Published Dataset URL (Boel et al. 2016):** {dl['url']}\n"
+            f"- **Expected Raw Filename:** `{dl['filename']}` (place at `data/.cache/{dl['filename']}`)\n"
+            f"- **Manual Preparation & Training Commands:**\n"
+            f"  ```bash\n  {dl['cli_command']}\n  .venv/bin/python -m ml.train_model\n  ```"
+        )
         return
 
     meta = mv.load_metadata()
@@ -566,11 +773,24 @@ def _render_ml_status_page() -> None:
         "references": meta.dataset.get("references"),
         "dataset_version": meta.dataset.get("version"),
         "trained_hosts": meta.trained_hosts,
+        "training_domain_codons": (
+            meta.training_domain.get("feature_ranges", {}).get("length_codons")
+            if isinstance(meta.training_domain, dict)
+            else None
+        ),
         "split": meta.training.get("split"),
         "selection": meta.training.get("selection"),
         "feature_groups": list(meta.schema.groups),
         "n_features": len(meta.feature_names),
     })
+    dl = manual_dataset_instructions()
+    with st.expander("Dataset Download & Manual Re-Training Reference"):
+        st.markdown(
+            f"- **Download URL:** {dl['url']}\n"
+            f"- **Expected Raw Filename:** `{dl['filename']}`\n"
+            f"- **Cache / Manual Installation Path:** `data/.cache/{dl['filename']}`\n"
+            f"- **Prepare & Train:** `./run.sh train` (or `{dl['cli_command']}`)"
+        )
 
     st.subheader("Model Comparison (5-Fold Grouped CV & Held-Out Test)")
     cand_rows = []
@@ -632,6 +852,33 @@ def _render_history_page() -> None:
     labels = {f"{r['run_id']} | {r.get('normalized_protein', '')[:16]} | {r.get('host', '')}": r for r in runs}
     chosen_label = st.selectbox("Inspect Saved Run", list(labels.keys()))
     chosen = labels[chosen_label]
+
+    if st.button("Reproduce This Run", type="primary"):
+        run_path = chosen.get("_path") or chosen["run_id"]
+        with st.spinner("Re-executing saved optimization configuration and verifying DNA/objective identity..."):
+            rep = reproduce_run(run_path)
+        st.session_state["last_reproduce_report"] = rep
+
+    rep = st.session_state.get("last_reproduce_report")
+    if rep is not None and rep.run_id == chosen.get("run_id"):
+        if rep.reproducible:
+            st.success(rep.summary)
+        else:
+            st.error(rep.summary)
+        with st.expander("Reproducibility Verification Details", expanded=not rep.reproducible):
+            st.json({
+                "reproducible": rep.reproducible,
+                "saved_candidate_count": rep.saved_candidate_count,
+                "reproduced_candidate_count": rep.reproduced_candidate_count,
+                "shared_dna_count": rep.shared_dna_count,
+                "exact_sequence_match": rep.exact_sequence_match,
+                "max_objective_diff": rep.max_objective_diff,
+                "hash_mismatches": rep.hash_mismatches,
+                "objective_mismatches": rep.objective_mismatches[:20],
+                "missing_dnas": rep.missing_dnas[:10],
+                "extra_dnas": rep.extra_dnas[:10],
+                "reproduction_runtime_s": rep.execution_time_s,
+            })
 
     h1, h2, h3, h4 = st.columns(4)
     h1.metric("Host", str(chosen.get("host", "")))
@@ -698,6 +945,137 @@ def _render_export_page() -> None:
         )
 
 
+def _render_batch_page() -> None:
+    st.header("Batch Multi-Sequence Optimization")
+    st.markdown(
+        "Upload a batch CSV (`input_sequences` schema: `id,protein_sequence,host,genetic_code_table,description`) "
+        "or paste/upload multi-record FASTA. Each sequence is validated independently using its own host and genetic code."
+    )
+
+    hosts = available_hosts()
+    host_names = sorted(hosts)
+    default_host_idx = host_names.index("Escherichia coli K-12") if "Escherichia coli K-12" in host_names else 0
+    codes = available_genetic_codes()
+    rna_stat = rna_structure.get_status()
+    ml_stat = model_status()
+
+    b1, b2 = st.columns([1.2, 1.0], gap="large")
+    with b1:
+        input_mode = st.radio("Batch Input Source", ("CSV Upload", "Sample input_sequences.csv", "Multi-Record FASTA"), horizontal=True)
+        uploaded_batch = st.file_uploader("Upload Batch CSV or FASTA (max 1 MB)", type=["csv", "fasta", "fa", "txt"], key="batch_uploader") if input_mode != "Sample input_sequences.csv" else None
+        fasta_batch_text = (
+            st.text_area("Multi-Record FASTA", value=">seq1\nMKTAYIAKQR\n>seq2\nFVNQHLCGSHLVEALYLVCG", height=120)
+            if input_mode == "Multi-Record FASTA"
+            else ""
+        )
+    with b2:
+        default_host = st.selectbox("Default Host (for FASTA or blank CSV host)", host_names, index=default_host_idx, key="batch_default_host")
+        code_ids = list(codes.keys())
+        default_tid = st.selectbox("Default Genetic Code", code_ids, index=code_ids.index(1), format_func=lambda tid: f"{tid}: {codes[tid]}", key="batch_default_tid")
+        batch_preset = st.selectbox("Batch Preset", ("Fast", "Balanced", "Exact"), index=1, key="batch_preset")
+        batch_rna = st.checkbox("Run RNA Folding (5' DP + Full MFE)", value=rna_stat.available, disabled=not rna_stat.available, key="batch_rna")
+        batch_ml = st.checkbox("Apply ML Scoring (if model valid)", value=ml_stat.available, disabled=not ml_stat.available, key="batch_ml")
+
+    items = []
+    parse_error = None
+    try:
+        if input_mode == "Sample input_sequences.csv":
+            sample_csv = DEFAULT_DATA_DIR / "input_sequences.csv"
+            if sample_csv.is_file():
+                items = load_batch_csv(sample_csv, default_host=default_host, default_table_id=default_tid)
+        elif input_mode == "CSV Upload":
+            if uploaded_batch is not None:
+                raw_bytes = uploaded_batch.getvalue()
+                if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                    parse_error = f"Uploaded file exceeds {MAX_UPLOAD_BYTES // 1000} KB safety limit."
+                else:
+                    import io
+
+                    df_in = pd.read_csv(io.BytesIO(raw_bytes), comment="#", dtype=str, keep_default_na=False)
+                    items = load_batch_csv(df_in, default_host=default_host, default_table_id=default_tid)
+        else:
+            raw_text = fasta_batch_text
+            if uploaded_batch is not None:
+                raw_bytes = uploaded_batch.getvalue()
+                if len(raw_bytes) > MAX_UPLOAD_BYTES:
+                    parse_error = f"Uploaded file exceeds {MAX_UPLOAD_BYTES // 1000} KB safety limit."
+                else:
+                    raw_text = raw_bytes.decode("utf-8", errors="replace")
+            if not parse_error and raw_text.strip():
+                items = load_batch_fasta(raw_text, default_host=default_host, default_table_id=default_tid)
+    except Exception as exc:
+        parse_error = str(exc)
+
+    if parse_error:
+        st.error(parse_error)
+    elif items:
+        st.caption(f"Loaded **{len(items)}** batch record(s).")
+
+    if st.button("Run Batch Optimization", type="primary", use_container_width=True, disabled=not items or bool(parse_error)):
+        base_cfg = PipelineSettings(
+            preset=batch_preset,
+            use_five_prime_dp_objective=batch_rna,
+            rna_enabled=batch_rna,
+            ml_enabled=batch_ml,
+            save_history=True,
+            results_dir=DEFAULT_RESULTS_DIR,
+        )
+        pbar = st.progress(0.0, text="Starting batch optimization...")
+
+        def _on_batch_progress(done: int, total: int, seq_id: str) -> None:
+            if total > 0:
+                pbar.progress(min(1.0, max(0.0, done / total)), text=f"Processing `{seq_id}` ({done}/{total})...")
+
+        batch_res = run_batch(items, base_settings=base_cfg, progress_callback=_on_batch_progress)
+        pbar.empty()
+        st.session_state["last_batch_result"] = batch_res
+
+    batch_res: Optional[BatchResult] = st.session_state.get("last_batch_result")
+    if batch_res is None:
+        st.info("Load sequences above and click **Run Batch Optimization** to start.")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Succeeded Sequences", len(batch_res.succeeded))
+    c2.metric("Failed Sequences", len(batch_res.failed))
+    c3.metric("Total Batch Runtime", f"{batch_res.total_runtime_s:.2f} s")
+
+    comb_df = batch_results_dataframe(batch_res)
+    if not comb_df.empty:
+        st.subheader("Combined Batch Candidate Results")
+        preview_cols = [
+            c for c in (
+                "sequence_id", "candidate_id", "rank", "pareto_front", "host", "genetic_code_table",
+                "usage_suitability", "cai", "gc_percent", "rna_mfe", "five_prime_mfe", "ml_score", "weighted_score",
+            ) if c in comb_df.columns
+        ]
+        st.dataframe(comb_df[preview_cols], use_container_width=True, hide_index=True)
+        with tempfile.TemporaryDirectory() as td:
+            out_csv = export_batch_csv(batch_res, Path(td) / "batch_candidates.csv")
+            csv_bytes = out_csv.read_bytes()
+        st.download_button(
+            "Download Combined Batch CSV",
+            data=csv_bytes,
+            file_name="mocoudpsgd_batch_results.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+    if batch_res.failed:
+        st.subheader("Failure Report")
+        fail_rows = [
+            {
+                "sequence_id": f_item.sequence_id,
+                "row_number": f_item.row_number,
+                "host": f_item.host,
+                "genetic_code_table": f_item.genetic_code_table,
+                "reasons": "; ".join(f_item.errors),
+            }
+            for f_item in batch_res.failed
+        ]
+        st.dataframe(pd.DataFrame(fail_rows), use_container_width=True, hide_index=True)
+
+
 def main() -> None:
     st.set_page_config(page_title="MOCOUDPSGD — Multi-Objective Codon Optimizer", layout="wide")
     _init_state()
@@ -710,6 +1088,8 @@ def main() -> None:
         _render_dashboard()
     elif section == "Optimize (Input & Settings)":
         _render_optimize_page()
+    elif section == "Batch Optimization":
+        _render_batch_page()
     elif section == "Optimization Results":
         _render_results_page()
     elif section == "Candidate Comparison":

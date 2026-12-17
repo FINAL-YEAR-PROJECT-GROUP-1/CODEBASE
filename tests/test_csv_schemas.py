@@ -37,12 +37,16 @@ def test_shipped_files_validate():
     assert reports["undesirable_motifs"].row_count == 19
 
 
-def test_training_template_is_header_only_with_no_invented_labels():
+def test_training_template_is_header_only_with_no_invented_labels(tmp_path):
+    # Verify header-only ml_training_data template passes schema validation with a no-data warning
+    empty_tpl = tmp_path / "ml_training_data.csv"
+    empty_tpl.write_text(SCHEMAS["ml_training_data"].header() + "\n", encoding="utf-8")
+    empty_rep = validate_csv(empty_tpl, "ml_training_data")
+    assert empty_rep.ok and empty_rep.row_count == 0 and has(empty_rep.warnings, "no data rows")
+
+    # Verify the workspace ml_training_data.csv (whether header-only template or populated dataset) is valid
     rep = validate_csv(DATA / "ml_training_data.csv", "ml_training_data")
     assert rep.ok
-    if rep.row_count > 0:
-        pytest.skip("real training data (Boel et al. 2016) has been added; empty-template check skipped")
-    assert rep.row_count == 0 and has(rep.warnings, "no data rows")
 
 
 def test_expected_column_names():
